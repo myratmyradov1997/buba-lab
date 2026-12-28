@@ -1,5 +1,6 @@
 // Провода: контакты платы 5.2.1G, выводы модулей и то, что получится, если соединить их именно так.
 // Номера контактов и цепи — из официальной распиновки платы.
+import { clashes } from './robot.js';
 const g = 'GND', v3 = '3V3', v5 = '5V';
 export const CONN = {
   X6: ['GP28', 'GP27', 'GP26'], X7: [v3, v3, v3], X10: [g, g, g], X8: [v3, g, 'GP5', 'GP4'], X9: [g, v5, 'GP22'], X11: ['GP20', v5, g], X12: [g, v5, 'GP21'],
@@ -12,9 +13,13 @@ export const KIND = {
 };
 const OWN = { 2: 'левый энкодер', 3: 'левый энкодер', 6: 'правый энкодер', 7: 'правый энкодер', 12: 'кнопка SB1', 13: 'кнопка SB2', 22: 'светодиоды HL8–HL15' };
 const DIR = { front: 'вперёд', left: 'влево', right: 'вправо', down: 'вниз' }, SIDE = { L: 'левый', R: 'правый', C: 'средний' };
+// у одинаковых датчиков в подписи есть высота, а если и она совпала — сторона
+export function rangerName(c, r) {
+  const n = `${r.type === 'us' ? 'HC-SR04' : 'Sharp'}, ${DIR[r.dir]}`, tw = c.rangers.filter(q => q !== r && q.type === r.type && q.dir === r.dir); if (!tw.length) return n; const s = tw.filter(q => q.z === r.z && (q.y || 0) !== (r.y || 0)); return `${n}, ${r.z} мм${s.length ? r.y < Math.max(...s.map(q => q.y || 0)) ? ', левый' : ', правый' : ''}`;
+}
 // модули, которые подключают проводами; у клешни с подъёмником обе сервы вставлены штатно
 export function modules(c) {
-  const o = c.lines.map(s => ({ id: 'l' + s.id, k: 'line', t: `Датчик линии, ${SIDE[s.id] || s.id}`, o: s })); c.rangers.forEach((r, i) => o.push({ id: 'r' + i, k: r.type, t: `${r.type === 'us' ? 'HC-SR04' : 'Sharp'}, ${DIR[r.dir]}`, o: r }));
+  const o = c.lines.map(s => ({ id: 'l' + s.id, k: 'line', t: `Датчик линии, ${SIDE[s.id] || s.id}`, o: s })); c.rangers.forEach((r, i) => o.push({ id: 'r' + i, k: r.type, t: rangerName(c, r), o: r }));
   if (c.grip !== 'none' && c.grip !== 'lift') o.push({ id: 's', k: 'servo', t: 'Серва хвата', o: c }); if (c.imu) o.push({ id: 'i', k: 'imu', t: 'BNO055', o: c }); return o;
 }
 // провода под уже заданные выводы: сигналы — куда сказано, питание — в ближайшие свободные контакты
@@ -49,6 +54,7 @@ export function checkCfg(c) {
     if (m.k === 'us') { sg(q.trig, `Trig (${m.t})`, 'Trig'); sg(q.echo, `Echo (${m.t})`, 'Echo'); const J = { 8: ['XS2', c.xs2], 9: ['XS1', c.xs1] }; if (q.echo !== null && q.echo !== undefined) { if (J[q.echo]) { if (J[q.echo][1]) o.push(['bad', `Echo выдаёт 5 В, а ${J[q.echo][0]} замкнута: сигнал идёт на GP${q.echo} мимо делителя. Разомкни ${J[q.echo][0]}.`]); } else o.push(['bad', `На GP${q.echo} нет делителя, а Echo выдаёт 5 В. Подключай Echo к GP8 или GP9.`]); } if (J[q.trig] && !J[q.trig][1]) o.push(['warn', `Trig идёт через делитель и ослаблен. Замкни ${J[q.trig][0]}.`]); }
     if (m.k === 'servo') sg(q.servoPin, 'серва хвата', 'S'); if (m.k === 'imu' && q.imuBus === false) o.push(['bad', W && (W['i.SCL'] || W['i.SDA']) ? 'BNO055: SCL веди на GP5, SDA на GP4. Удобнее всего разъём X8.' : 'BNO055: не подключены SCL и SDA.']);
   }
+  for (const t of clashes(c)) o.push(['bad', t]);
   if (c.grip === 'lift') { if (c.rangers.some(r => r.dir === 'front' && r.z > 26 && r.z < 110)) o.push(['info', 'Поднятый груз закроет дальномер, который стоит выше 26 мм. Расстояние до опоры меряй нижним.']); } else if (c.grip !== 'none' && c.rangers.some(r => r.dir === 'front' && r.z < 30)) o.push(['info', 'Опущенная рамка может попасть в луч нижнего дальномера. Измеряй расстояние при поднятом хвате.']);
   if (!c.lines.length) o.push(['info', 'Без датчиков линии робот не увидит разметку поля.']); return o;
 }

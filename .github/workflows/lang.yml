@@ -54,8 +54,8 @@ jobs:
       - name: Эмулятор и прошивка
         run: |
           mkdir -p tmp/dep && cd tmp/dep && npm init -y >/dev/null && npm i --no-audit --no-fund rp2040js@1.3.2 littlefs@0.1.0
-          mkdir -p node_modules/rp2040js/demo && curl -sSfL https://raw.githubusercontent.com/wokwi/rp2040js/v1.3.2/demo/bootrom.ts -o node_modules/rp2040js/demo/bootrom.ts
-          curl -sSfL https://micropython.org/resources/firmware/RPI_PICO-$UPY.uf2 -o micropython.uf2
+          mkdir -p node_modules/rp2040js/demo && curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 https://raw.githubusercontent.com/wokwi/rp2040js/v1.3.2/demo/bootrom.ts -o node_modules/rp2040js/demo/bootrom.ts
+          curl -sSfL --retry 5 --retry-all-errors --retry-delay 3 https://micropython.org/resources/firmware/RPI_PICO-$UPY.uf2 -o micropython.uf2
       - uses: actions/cache@v4
         if: matrix.lang == 'cpp'
         id: core
