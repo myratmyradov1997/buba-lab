@@ -1,0 +1,12 @@
+// Числа в текст точно как на плате: printf из newlib и Print::print из Arduino. Сверка: tests/chip/lang.mjs.
+// JS при равном расстоянии округляет вверх, а printf — до чётной цифры, поэтому половинки проверяем по точной записи числа.
+const even = (up, cut) => { const d = +cut.replace(/[^0-9]/g, '').slice(-1); return d & 1 ? up : cut; };
+export function fixed(v, p) { const a = Math.abs(v), s = a.toFixed(p); if (p > 90 || a >= 1e21) return s; const x = a.toFixed(100), i = x.indexOf('.') + 1 + p; return /^50*$/.test(x.slice(i)) ? even(s, p ? x.slice(0, i) : x.slice(0, i - 1)) : s; }
+export function expo(v, p) { const a = Math.abs(v); let s = a.toExponential(p); if (a && p < 90) { const [m, e] = a.toExponential(99).split('e'), i = p ? 2 + p : 1; if (/^50*$/.test(m.slice(i).replace('.', ''))) s = even(s, m.slice(0, i) + 'e' + e); } return s.replace(/e([+-])(\d)$/, 'e$10$2'); }
+export function general(v, p, alt) { p = p || 1; if (!v) return alt ? (0).toFixed(p - 1) : '0'; const x = +expo(v, p - 1).split('e')[1]; let s = x < -4 || x >= p ? expo(v, p - 1) : fixed(v, p - 1 - x); if (!alt) s = s.replace(/(\.\d*?)0+(e|$)/, '$1$2').replace(/\.(e|$)/, '$1'); return s; }
+const odd = v => Number.isNaN(v) ? 'nan' : !Number.isFinite(v) ? 'inf' : null;
+// Serial.print(x, digits)
+export function arduino(v, n = 2) { const o = odd(v); if (o) return o; if (v > 4294967040 || v < -4294967040) return 'ovf'; let s = ''; if (v < 0) { s = '-'; v = -v; } let r = 0.5; for (let i = 0; i < n; i++) r /= 10; v += r; let k = Math.trunc(v), q = v - k; s += k; if (n > 0) s += '.'; while (n-- > 0) { q *= 10; k = Math.trunc(q); s += k; q -= k; } return s; }
+// String(x, digits) и dtostrf: у ядра arduino-pico это другой алгоритм
+export function dtos(v, n = 2) { const o = odd(v); if (o) return o; const neg = v < 0; v = Math.abs(v); let r = 2; for (let i = 0; i < n; i++) r *= 10; v += 1 / r; let t = 1, d = 1; while (v >= 10 * t) { t *= 10; d++; } v = v * (1 + Number.EPSILON) / t; let s = neg ? '-' : ''; for (let i = d + n; i-- > 0;) { const k = Math.min(9, Math.trunc(v)); s += k; if (i === n && n > 0) s += '.'; v = (v - k) * 10; } return s; }
+export const spec = (v, t, p, alt) => { const o = odd(v), l = t.toLowerCase(); let s = o || (l === 'f' ? fixed(v, p) : l === 'e' ? expo(v, p) : general(v, p, alt)); if (alt && !o && l !== 'g' && !s.includes('.')) s = s.replace(/^\d+/, '$&.'); if (t !== l) s = s.toUpperCase(); return v < 0 || Object.is(v, -0) ? '-' + s : s; };

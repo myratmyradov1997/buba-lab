@@ -6,7 +6,7 @@ import { programs } from './programs.mjs';
 const CLI = process.env.ARDUINO_CLI || ['/Applications/Arduino IDE.app/Contents/Resources/app/lib/backend/resources/arduino-cli', '/opt/homebrew/bin/arduino-cli', '/usr/local/bin/arduino-cli', '/usr/bin/arduino-cli'].find(f => fs.existsSync(f)) || 'arduino-cli';
 export const TMP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../tmp/chip'); fs.mkdirSync(TMP, { recursive: true });
 const quiet = process.platform === 'darwin' ? ['/usr/sbin/taskpolicy', '-c', 'utility'] : ['nice', '-n', '19'];
-export const PICO2 = 'rp2040:rp2040:rpipico2', PICO = 'rp2040:rp2040:rpipico';
+export const PICO2 = 'rp2040:rp2040:rpipico2', PICO = 'rp2040:rp2040:rpipico:freq=125';
 // files — дополнительные файлы проекта, props — свойства сборки; возвращает {ok, err, uf2}
 export function build(name, src, { fqbn = PICO2, files = {}, props = [], keep = false } = {}) {
   const id = name.replace(/\W/g, '_'), tag = fqbn.split(':')[2], dir = path.join(TMP, 'src-' + tag, id), out = path.join(TMP, 'out-' + tag, id), bp = path.join(TMP, 'build-' + tag); fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, id + '.ino'), src); for (const [n, s] of Object.entries(files)) fs.writeFileSync(path.join(dir, n), s);

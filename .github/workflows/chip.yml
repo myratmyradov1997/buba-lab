@@ -18,6 +18,27 @@ env:
   LITTLEFS: ${{ github.workspace }}/tmp/dep/node_modules/littlefs
   UPY_UF2: ${{ github.workspace }}/tmp/dep/micropython.uf2
 jobs:
+  exact:
+    name: Язык и экран, MicroPython ${{ matrix.upy }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        upy: [20230426-v1.20.0, 20260824-v1.29.0]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Эмулятор и прошивка
+        run: |
+          mkdir -p tmp/dep && cd tmp/dep && npm init -y >/dev/null && npm i --no-audit --no-fund rp2040js@1.3.2 littlefs@0.1.0
+          mkdir -p node_modules/rp2040js/demo && curl -sSfL https://raw.githubusercontent.com/wokwi/rp2040js/v1.3.2/demo/bootrom.ts -o node_modules/rp2040js/demo/bootrom.ts
+          curl -sSfL https://micropython.org/resources/firmware/RPI_PICO-${{ matrix.upy }}.uf2 -o micropython.uf2
+      - run: node tests/chip/screen.mjs py
+      - run: node tests/chip/lang.mjs py
+        if: always()
   check:
     name: ${{ matrix.kind }} ${{ matrix.part }}
     runs-on: ubuntu-latest
