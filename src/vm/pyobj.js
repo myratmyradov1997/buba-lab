@@ -288,7 +288,7 @@ export function str(vm, v, r = false) {
   if (v instanceof PyArray) return `array('${v.code}'${v.a.length ? ', [' + v.a.map(x => v.isF ? fmtG(x) : x).join(', ') + ']' : ''})`;
   if (v instanceof PyRange) return `range(${v.a}, ${v.b}${v.c !== 1 ? ', ' + v.c : ''})`;
   if (v instanceof PyFunc) return `<function ${v.name}>`; if (v instanceof PyNative) return `<function ${v.name}>`; if (v instanceof PyBound) return `<bound_method>`;
-  if (v instanceof PyClass) return `<class '${v.name}'>`; if (v instanceof PyType || v instanceof NType) return `<class '${v.name}'>`; if (v instanceof PyModule) return `<module '${v.name}'>`; if (v instanceof PyGen) return `<generator object>`;
+  if (v instanceof PyClass) return `<class '${v.name}'>`; if (v instanceof PyType || v instanceof NType) return `<class '${v.name}'>`; if (v instanceof PyModule) return `<module '${v.name}'>`; if (v instanceof PyGen) return `<generator object '${v.frame.code.name}' at 20001${(0x100 + oid(v) * 16).toString(16)}>`;
   if (v instanceof PyInst) {
     let m = (!r && v.cls.find('__str__')) || v.cls.find('__repr__') || (r ? null : null); if (m) return str(vm, vm.callSync(m, [v]));
     if (isExcInst(v)) { const a = v.args || []; if (!r && !FP.dbl && v.cls === EXC.OSError && a.length === 2 && ERRNO[a[0]]) return `[Errno ${a[0]}] ${ERRNO[a[0]]}: ${str(vm, a[1])}`; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (FP.dbl && v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : v.cls.isSub(EXC.OSError) && ERRNO[a[0]] ? `[Errno ${a[0]}] ${ERRNO[a[0]]}` : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }

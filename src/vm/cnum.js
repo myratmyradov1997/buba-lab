@@ -7,6 +7,6 @@ export function general(v, p, alt) { p = p || 1; if (!v) return alt ? (0).toFixe
 const odd = v => Number.isNaN(v) ? 'nan' : !Number.isFinite(v) ? 'inf' : null;
 // Serial.print(x, digits)
 export function arduino(v, n = 2) { const o = odd(v); if (o) return o; if (v > 4294967040 || v < -4294967040) return 'ovf'; let s = ''; if (v < 0) { s = '-'; v = -v; } let r = 0.5; for (let i = 0; i < n; i++) r /= 10; v += r; let k = Math.trunc(v), q = v - k; s += k; if (n > 0) s += '.'; while (n-- > 0) { q *= 10; k = Math.trunc(q); s += k; q -= k; } return s; }
-// String(x, digits) и dtostrf: у ядра arduino-pico это другой алгоритм
+// String(x, digits) и dtostrf: у ядра arduino-pico это другой алгоритм (stdlib_noniso.cpp, © 2014 Ivan Grokhotkov, 2021 David Gauchard, LGPL 2.1)
 export function dtos(v, n = 2) { const o = odd(v); if (o) return o; const neg = v < 0; v = Math.abs(v); let r = 2; for (let i = 0; i < n; i++) r *= 10; v += 1 / r; let t = 1, d = 1; while (v >= 10 * t) { t *= 10; d++; } v = v * (1 + Number.EPSILON) / t; let s = neg ? '-' : ''; for (let i = d + n; i-- > 0;) { const k = Math.min(9, Math.trunc(v)); s += k; if (i === n && n > 0) s += '.'; v = (v - k) * 10; } return s; }
 export const spec = (v, t, p, alt) => { const o = odd(v), l = t.toLowerCase(); let s = o || (l === 'f' ? fixed(v, p) : l === 'e' ? expo(v, p) : general(v, p, alt)); if (alt && !o && l !== 'g' && !s.includes('.')) s = s.replace(/^\d+/, '$&.'); if (t !== l) s = s.toUpperCase(); return v < 0 || Object.is(v, -0) ? '-' + s : s; };

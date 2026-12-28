@@ -96,6 +96,8 @@ class TaskQueue:
     def remove(self, v):
         self.heap = ph_delete(self.heap, v)
 class Task:
+    def __repr__(self):
+        return '<Task>'
     def __init__(self, coro, globals=None):
         self.coro = coro
         self.data = None
