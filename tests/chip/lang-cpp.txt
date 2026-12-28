@@ -1,0 +1,135 @@
+template<typename T> T mx(T a, T b) { return a > b ? a : b; } ¦ Serial.println(mx(2, 3)); Serial.println(mx(2.5, 1.5)); Serial.println(mx<float>(1, 2.5)); Serial.println(mx('a', 'b'));
+template<typename T> void sw(T& a, T& b) { T t = a; a = b; b = t; } ¦ int a = 1, b = 2; sw(a, b); Serial.println(a); String x = "q", y = "w"; sw(x, y); Serial.println(x);
+template<typename T, int N> T total(const T (&a)[N]) { T s = 0; for (int i = 0; i < N; i++) s += a[i]; return s; } ¦ int a[] = {1, 2, 3}; float b[2] = {0.5, 1}; Serial.println(total(a)); Serial.println(total(b));
+template<typename T, int N> class Ring { T d[N]; int h = 0, n = 0; public: void push(T x) { d[(h + n) % N] = x; if (n < N) n++; else h = (h + 1) % N; } T at(int i) const { return d[(h + i) % N]; } int size() const { return n; } }; Ring<int, 3> r; Ring<float, 2> q; ¦ for (int i = 0; i < 5; i++) r.push(i); Serial.println(r.at(0)); Serial.println(r.size()); q.push(1.5); Serial.println(q.at(0)); Serial.println(sizeof(r));
+template<class T> struct Pt { T x, y; T sum() const { return x + y; } }; template<class T> T dbl(Pt<T> p) { return p.sum() * 2; } ¦ Pt<int> a{1, 2}; Pt<double> b = {1.5, 2}; Serial.println(dbl(a)); Serial.println(b.sum()); Serial.println(dbl(b));
+template<typename T> class St { public: void put(T x); T get(); private: T v[4]; int n = 0; }; template<typename T> void St<T>::put(T x) { v[n++] = x; } template<typename T> T St<T>::get() { return v[--n]; } ¦ St<char> s; s.put('a'); s.put('b'); Serial.println(s.get()); Serial.println(s.get());
+enum class St { A, B = 5, C }; St s = St::A; ¦ s = St::C; Serial.println((int)s); switch (s) { case St::C: Serial.println("c"); break; default: break; } Serial.println(sizeof(St)); Serial.println(s == St::C);
+enum Mode : uint8_t { OFF, ON = 4, AUTO }; Mode m = AUTO; ¦ Serial.println(m); Serial.println(sizeof(m)); int k = m + 1; Serial.println(k); m = (Mode)4; Serial.println(m == ON);
+constexpr int N = 4; const int P[N] = {1, 2, 3, 4}; ¦ int s = 0; for (int x : P) s += x; Serial.println(s); for (auto& x : P) Serial.print(x); Serial.println(sizeof(P) / sizeof(P[0])); static_assert(N == 4, "n");
+constexpr int sq2(int x) { return x * x; } int arr[sq2(3)]; ¦ Serial.println(sizeof(arr) / sizeof(arr[0]));
+struct Pid { float kp, ki, kd; float prev = 0, sum = 0; float step(float e) { sum += e; float u = kp * e + ki * sum + kd * (e - prev); prev = e; return u; } }; Pid p{1, 0.1, 2}; ¦ Serial.println(p.step(3)); Serial.println(p.step(2), 3);
+struct Pid { float kp = 1.5; float ki = 0; }; struct Rb { Pid a; Pid b[2]; int n = 7; }; Rb r; Pid ps[2]; ¦ Serial.println(r.a.kp); Serial.println(r.b[1].kp); Serial.println(ps[1].kp); Rb q; Serial.println(q.n); Serial.println(q.b[0].kp);
+class M { public: M(int a, int b) : a_(a), b_(b) {} int sum() const { return a_ + b_; } static int cnt; static int twice(int x) { return x * 2 + cnt; } private: int a_, b_; }; int M::cnt = 7; M m(2, 3); ¦ Serial.println(m.sum()); Serial.println(M::cnt); M::cnt++; Serial.println(M::twice(4)); Serial.println(m.cnt); Serial.println(m.twice(1));
+class B { public: virtual int f() { return 1; } int g() { return f() * 10; } virtual ~B() {} }; class D : public B { public: int f() override { return 2; } }; ¦ D d; B* b = &d; Serial.println(b->f()); Serial.println(d.g()); B c; Serial.println(c.g()); B& r = d; Serial.println(r.f()); B copy = d; Serial.println(copy.f());
+class Sensor { protected: int pin; public: Sensor(int p) : pin(p) {} virtual float read() = 0; int getPin() const { return pin; } }; class Line : public Sensor { float k; public: Line(int p, float kk) : Sensor(p), k(kk) {} float read() override { return pin * k; } }; class Us : public Sensor { public: Us() : Sensor(9) {} float read() override { return Sensor::getPin() + 0.5; } }; Line l(26, 2); Us u; Sensor* all[] = {&l, &u}; ¦ for (Sensor* s : all) Serial.println(s->read()); Serial.println(l.getPin()); Serial.println(sizeof(Line));
+struct A { int x = 1; A() { x = 5; } A(int v) : x(v) {} }; struct C { A a, b{3}; A c[2]; int y; C() : a(8), y(2) {} }; ¦ C c; Serial.println(c.a.x); Serial.println(c.b.x); Serial.println(c.c[1].x); Serial.println(c.y); A d; Serial.println(d.x); A e = 4; Serial.println(e.x); A f[2]; Serial.println(f[0].x);
+struct A { int v; A(int x) : v(x) { Serial.print("A"); Serial.println(x); } }; struct B : A { B() : A(2) { Serial.println("B"); } }; struct C : B { A z{9}; C() { Serial.println("C"); } }; ¦ C c; Serial.println(c.v);
+int speed = 1; class Car { int speed = 50; public: int get() { return speed; } int glob() { return ::speed; } void set(int speed) { this->speed = speed; } }; Car c; ¦ Serial.println(c.get()); c.set(3); Serial.println(c.get()); Serial.println(c.glob()); Serial.println(speed);
+class Motor { public: enum State { STOP, RUN }; struct Cfg { int a = 3; }; State s = STOP; Cfg cfg; State get() const { return s; } void go(); static const int MAX = 100; }; void Motor::go() { s = RUN; } Motor m; ¦ m.go(); Serial.println(m.get() == Motor::RUN); Motor::State x = Motor::STOP; Serial.println(x); Motor::Cfg c; Serial.println(c.a + m.cfg.a); Serial.println(Motor::MAX);
+class Btn { int pin; void (*cb)(int); public: Btn(int p, void (*f)(int)) : pin(p), cb(f) {} void fire() { if (cb) cb(pin); } }; void on(int p) { Serial.println(p); } Btn b(12, on); Btn e(1, nullptr); ¦ b.fire(); e.fire(); Btn l(5, [](int p) { Serial.println(p * 2); }); l.fire();
+struct Item { const char* name; void (*run)(); int n; }; void a1() { Serial.println("a1"); } void a2() { Serial.println("a2"); } Item menu[] = {{"one", a1, 1}, {"two", a2, 2}}; ¦ for (auto& m : menu) { Serial.println(m.name); m.run(); } menu[1].run(); Item* p = menu; p->run(); Serial.println((p + 1)->n);
+#include <Servo.h>⏎class W { Servo s; int& r; public: W(int& x) : r(x) {} void inc() { r++; } }; int g = 5; W w(g); ¦ w.inc(); Serial.println(g);
+class A { public: int x = 0; A& add(int d) { x += d; return *this; } }; ¦ A a; a.add(2).add(3); Serial.println(a.x); A* p = &a; p->add(1).add(1); Serial.println((*p).x);
+struct V { float x, y; V operator+(const V& o) const { return {x + o.x, y + o.y}; } V operator*(float k) const { return V{x * k, y * k}; } V operator-() const { return {-x, -y}; } V& operator+=(const V& o) { x += o.x; y += o.y; return *this; } bool operator==(const V& o) const { return x == o.x && y == o.y; } float operator[](int i) const { return i ? y : x; } }; V operator*(float k, const V& v) { return v * k; } ¦ V a{1, 2}, b{3, 4}; V c = a + b * 2; Serial.println(c.x); c += a; Serial.println(c[1]); Serial.println((-c).x); Serial.println(a == b); Serial.println((2 * a).y);
+struct F { int k; int operator()(int x) const { return x * k; } operator int() const { return k; } bool operator<(const F& o) const { return k < o.k; } }; ¦ F f{3}; Serial.println(f(4)); int z = f; Serial.println(z); F g{5}; Serial.println(f < g);
+class A { int v = 3; friend int peek(const A& a); friend class B; }; int peek(const A& a) { return a.v; } class B { public: int get(A& a) { return ++a.v; } }; ¦ A a; Serial.println(peek(a)); B b; Serial.println(b.get(a));
+¦ char buf[20]; sprintf(buf, "%03d|%5.2f|%s|%x", 7, 3.14159, "ab", 255); Serial.println(buf); Serial.println(strlen(buf)); Serial.println(strcmp("a", "b") < 0);
+¦ String s = "abc"; s += 5; s += ','; s.concat("x"); Serial.println(s); Serial.println(s.indexOf("5")); Serial.println(s.substring(1, 3)); Serial.println(s.length()); s.toUpperCase(); Serial.println(s); Serial.println(String("12").toInt() + 1); Serial.println(String(3.14159, 3)); Serial.println(s.charAt(1)); Serial.println(s == "ABC5,X"); s.setCharAt(0, 'z'); Serial.println(s); s[1] = 'y'; Serial.println(s); Serial.println(s.lastIndexOf('C')); Serial.println(s[2]);
+¦ String s = String(1) + "a" + 2 + 'c' + 1.5; Serial.println(s); String t = "x=" + String(5); Serial.println(t); t = t + 7; Serial.println(t); Serial.println(t.equalsIgnoreCase("X=57")); Serial.println("b" > t); Serial.println(t.compareTo("x") > 0); t.remove(1, 1); Serial.println(t); Serial.println(String('a') + 'b'); t.replace("5", "--"); Serial.println(t); const char* p = t.c_str(); Serial.println(p[1]);
+¦ Serial.println(F("flash")); Serial.println(bitRead(5, 2)); byte b = 0; bitSet(b, 3); Serial.println(b, BIN); Serial.println(lowByte(0x1234), HEX); Serial.println(highByte(0x1234), HEX); Serial.println(B101); Serial.println(0b1101); bitWrite(b, 0, 1); Serial.println(b); Serial.println(bit(4)); bitClear(b, 3); Serial.println(b); Serial.println(word(1, 2));
+#define SQ(x) ((x) * (x))⏎#define LED 25⏎#ifdef LED⏎int q = 1;⏎#else⏎int q = 2;⏎#endif⏎#if LED > 10 && defined(SQ)⏎int w = 3;⏎#endif⏎#define STR(x) #x⏎#define CAT(a, b) a##b⏎#define LOG(fmt, ...) Serial.printf(fmt, __VA_ARGS__)⏎#define TWO(a) do { Serial.println(a); \⏎  Serial.println(a); } while (0)⏎#pragma once ¦ Serial.println(SQ(3 + 1)); Serial.println(q + w); Serial.println(STR(a + b)); int CAT(x, 1) = 5; Serial.println(x1); LOG("%d %d\n", 1, 2); TWO(9);
+typedef void (*Fn)(int); void a(int x) { Serial.println(x); } void b(int x) { Serial.println(-x); } Fn fs[] = {a, b}; using Op = int (*)(int, int); int add(int x, int y) { return x + y; } Op pick() { return add; } int apply(int (*f)(int, int), int x) { return f(x, x); } ¦ for (int i = 0; i < 2; i++) fs[i](i + 1); void (*g)(int) = a; g(9); (*g)(8); g = &b; g(7); Serial.println(pick()(2, 3)); Serial.println(apply(add, 4)); Op o = nullptr; Serial.println(o == nullptr);
+int add(int a, int b = 10) { return a + b; } int add(int a, int b, int c) { return a + b + c; } void inc(int& x) { x++; } void incp(int* x) { (*x)++; } int len(const char* s) { int n = 0; while (*s++) n++; return n; } void show(int x) { Serial.println("int"); } void show(float x) { Serial.println("float"); } void show(const char* x) { Serial.println("str"); } ¦ Serial.println(add(1)); Serial.println(add(1, 2, 3)); int k = 1; inc(k); incp(&k); Serial.println(k); Serial.println(len("hello")); show(1); show(1.5f); show("a"); show('c');
+¦ static int n = 0; n++; uint8_t u = 250; u += 10; Serial.println(u); int8_t i8 = 127; i8++; Serial.println(i8); uint32_t t = 0; t--; Serial.println(t); int16_t i16 = 40000; Serial.println(i16); unsigned long a = 5, b = 10; Serial.println(a - b); long long L = 1LL << 40; Serial.println(L); Serial.println((uint32_t)(a - b) > 100); Serial.println(u - 20); Serial.println(uint8_t(u - 20));
+int cnt() { static int n = 3; return n++; } ¦ cnt(); cnt(); Serial.println(cnt()); for (int i = 0; i < 3; i++) { static int z = 0; z += i; if (i == 2) Serial.println(z); }
+¦ int a[3][2] = {{1, 2}, {3, 4}, {5, 6}}; int s = 0; for (int i = 0; i < 3; i++) for (int j = 0; j < 2; j++) s += a[i][j]; Serial.println(s); int z[5] = {}; Serial.println(z[4]); int (*r)[2] = a; Serial.println(r[2][1]); for (auto& row : a) for (int x : row) Serial.print(x); Serial.println(); int* p = a[1]; Serial.println(p[1]); Serial.println(*(*(a + 2) + 1));
+void f(int m[][2], int n) { m[n - 1][1] = 9; } void g(int (&v)[3]) { v[0] = 8; } int sum(const int* b, const int* e) { int s = 0; while (b != e) s += *b++; return s; } ¦ int a[2][2] = {{1, 2}, {3, 4}}; f(a, 2); Serial.println(a[1][1]); int v[3] = {1, 2, 3}; g(v); Serial.println(v[0]); Serial.println(sum(v, v + 3));
+¦ int i = 0; do { i++; if (i == 2) continue; if (i > 4) break; } while (true); Serial.println(i); int x = 5; x <<= 2; x |= 3; x ^= 1; x %= 7; Serial.println(x); Serial.println(~x); Serial.println(-7 / 2); Serial.println(-7 % 3); Serial.println(7 / 2.0f); goto e; Serial.println("no"); e: Serial.println("e");
+¦ for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) if (i * j == 2) { Serial.println(i); goto out; } out: Serial.println("out"); int k = 0; again: k++; if (k < 3) goto again; Serial.println(k);
+¦ int x = 3; switch (x) { case 1 ... 2: Serial.println("a"); break; case 3: Serial.println("b"); case 4: { int q = 1; Serial.println(q); break; } default: Serial.println("d"); } switch (int y = x * 2; y) { case 6: Serial.println("six"); }
+¦ if (int k = 5; k > 3) Serial.println(k); if (int z = 0) Serial.println("no"); else Serial.println(z); int n = 3; while (int m = n--) Serial.print(m); Serial.println(); for (int i = 0, j = 5; i < j; i++, j--) Serial.print(j - i); Serial.println();
+#include <vector>⏎#include <algorithm>⏎std::vector<int> v; ¦ v.push_back(3); v.push_back(1); v.push_back(2); std::sort(v.begin(), v.end()); for (int x : v) Serial.println(x); Serial.println(v.size()); Serial.println(std::max(3, 4)); v.erase(v.begin()); Serial.println(v[0]); std::reverse(v.begin(), v.end()); Serial.println(v.front()); v.clear(); Serial.println(v.empty()); int a[4] = {4, 2, 3, 1}; std::sort(a, a + 4); Serial.println(a[0]); std::sort(a, a + 4, [](int x, int y) { return x > y; }); Serial.println(a[0]);
+#include <map>⏎#include <queue>⏎#include <array>⏎#include <string> ¦ std::map<int, int> m; m[3] = 4; Serial.println(m[3]); for (auto& [k, v] : m) Serial.println(k * v); std::string s = "ab"; s += "c"; s += 'd'; Serial.println(s.c_str()); Serial.println(s.size()); Serial.println(s.substr(1, 2).c_str()); std::array<int, 3> a = {1, 2, 3}; Serial.println(a[1] + a.size()); std::queue<int> q; q.push(5); Serial.println(q.front()); String t = s.c_str(); Serial.println(t); Serial.println(std::to_string(42).c_str()); s[0] = 'z'; Serial.println(s == "zbcd");
+#include <functional>⏎std::function<int(int)> f; std::function<void()> cb; struct T { std::function<void()> on; }; ¦ int k = 3; f = [k](int x) { return x + k; }; k = 100; Serial.println(f(4)); int n = 0; cb = [&n]() { n++; }; cb(); cb(); Serial.println(n); T t; t.on = [&]() { Serial.println(k); }; if (t.on) t.on(); std::function<void()> z; Serial.println(z ? 1 : 0);
+¦ auto f = [](int x) { return x * 2; }; Serial.println(f(4)); int k = 3; auto g = [k](int x) { return x + k; }; k = 50; Serial.println(g(4)); auto h = [&]() { k++; }; h(); Serial.println(k); auto m = [=]() mutable { k++; return k; }; Serial.println(m()); Serial.println(m()); Serial.println(k); auto w = [q = k * 2](int x) -> float { return x / 4.0 + q; }; Serial.println(w(1)); Serial.println([](int a) { return a + 1; }(5));
+class A { int n = 0; public: void go() { auto f = [this]() { n += 2; add(); }; f(); f(); Serial.println(n); } void add() { n++; } }; ¦ A a; a.go();
+namespace cfg { const int A = 3; int f() { return A; } struct P { int x = 2; }; enum { Z = 9 }; } namespace left { int pin = 1; } namespace right { int pin = 2; void show() { Serial.println(pin); } } ¦ Serial.println(cfg::f() + cfg::A); cfg::P p; Serial.println(p.x + cfg::Z); right::show(); Serial.println(left::pin); using namespace cfg; Serial.println(f()); using right::pin; Serial.println(pin); namespace r = right; Serial.println(r::pin);
+namespace a { namespace b { int x = 4; } int y = b::x + 1; } namespace { int hid = 6; } namespace a::c { int z = 7; } ¦ Serial.println(a::b::x + a::y); Serial.println(hid); Serial.println(a::c::z);
+union U { float f; uint32_t u; uint8_t b[4]; }; ¦ U u; u.f = 1.0f; Serial.println(u.u, HEX); Serial.println(u.b[3]); u.b[3] = 0x40; Serial.println(u.f); U v = u; v.u = 0; Serial.println(u.f); Serial.println(sizeof(U));
+union W { int16_t w[2]; struct { uint8_t lo, hi; int16_t z; } s; int32_t v; }; ¦ W w; w.v = 0x00030201; Serial.println(w.s.lo); Serial.println(w.s.hi); Serial.println(w.s.z); w.s.hi = 0; Serial.println(w.w[0]);
+¦ float f = 1.5; uint8_t* p = (uint8_t*)&f; for (int i = 0; i < 4; i++) { Serial.print(p[i], HEX); Serial.print(' '); } Serial.println(); uint32_t u = *(uint32_t*)&f; Serial.println(u, HEX); p[3] = 0xC0; Serial.println(f); uint8_t b[4] = {0, 0, 0x20, 0x41}; float g; memcpy(&g, b, 4); Serial.println(g); int16_t v = (b[3] << 8) | b[2]; Serial.println(v); int16_t* w = reinterpret_cast<int16_t*>(b); Serial.println(w[1]);
+struct __attribute__((packed)) Pk { uint8_t id; int16_t v; float f; }; struct Np { uint8_t id; int16_t v; double d; char c; }; ¦ Pk p = {1, -2, 0.5}; Serial.println(sizeof(Pk)); Serial.println(sizeof(Np)); uint8_t b[sizeof(Pk)]; memcpy(b, &p, sizeof(p)); for (uint8_t x : b) { Serial.print(x); Serial.print(' '); } Serial.println(); Pk q; memcpy(&q, b, sizeof(q)); Serial.println(q.v); Serial.println(q.f); int a[3] = {1, 2, 3}, c[3]; memcpy(c, a, sizeof(a)); Serial.println(c[2]); Serial.println(memcmp(a, c, sizeof(a))); memset(a, 0, sizeof(a)); Serial.println(a[1]); memset(c, 0xFF, 4); Serial.println(c[0]);
+struct B { uint8_t a : 3; uint8_t b : 5; int c : 4; }; ¦ B b; b.a = 9; b.b = 33; b.c = 9; Serial.println(b.a); Serial.println(b.b); Serial.println(b.c);
+¦ float f = 1e-3; Serial.println(f, 6); Serial.println(1.0 / 0); Serial.println(sqrt(-1)); Serial.println(round(2.5)); Serial.println(lround(-2.5)); Serial.println(fabs(-2.5f)); Serial.println(pow(2, 10)); Serial.println(atan2(1, 1), 4); Serial.println(PI, 5); Serial.println(degrees(PI)); Serial.println(radians(180)); Serial.println(hypot(3, 4)); Serial.println(fmod(7.5, 2)); Serial.println(isnan(NAN)); Serial.println(abs(-7.25)); Serial.println(floor(-2.5)); Serial.println(fmax(1.5, 2)); Serial.println(fmin(3, 2.5)); Serial.println(log(10), 4); Serial.println(exp(1), 4); Serial.println(isfinite(1.0)); Serial.println(sinf(1.0f), 5); Serial.println(copysign(2.0, -1.0)); Serial.println(ldexp(1.5, 3)); Serial.println(cbrt(27.0));
+¦ Serial.println('A'); Serial.println((int)'A'); Serial.println(char(66)); Serial.println('A' + 1); char c = 'A' + 1; Serial.println(c); Serial.println(isDigit('5')); Serial.println(true); Serial.print("a\tb\n"); Serial.println("a" "b"); const char* s = "xyz"; Serial.println(s[1]); Serial.println(*s); while (*s) Serial.print(*s++); Serial.println(); Serial.println("q\"w\\"); Serial.println(sizeof("abc")); char z[] = "hey"; z[0] = 'H'; Serial.println(z); Serial.println(sizeof(z)); Serial.println(isAlpha('q')); Serial.println(isSpace(' ')); Serial.println((char)toupper('q')); Serial.println((char)tolower('Q')); Serial.println(isupper('Q') != 0); Serial.println(isPunct('!')); Serial.println(isAlphaNumeric('_'));
+struct P { int x, y; }; P mk(int a) { return {a, a * 2}; } ¦ P p = mk(3); P q = p; q.x = 9; Serial.println(p.x + p.y + q.x); P arr[2] = {{1, 2}, {3, 4}}; Serial.println(arr[1].y); P* r = &arr[0]; r->x = 8; Serial.println(arr[0].x); auto [a, b] = p; Serial.println(a + b); auto& [c, d] = p; c = 100; Serial.println(p.x); P z = {.x = 5, .y = 6}; Serial.println(z.y); P w = {1}; Serial.println(w.y); Serial.println(mk(4).y); P arr2[3] = {}; Serial.println(arr2[2].y); arr2[1] = {7, 8}; Serial.println(arr2[1].x);
+¦ int* d = new int[4]; d[2] = 5; Serial.println(d[2]); delete[] d; Serial.println(nullptr == NULL); bool ok = !0 && (1 || 0); Serial.println(ok ? "да" : "нет"); struct N { int v; N* next; }; N* h = nullptr; for (int i = 0; i < 3; i++) h = new N{i, h}; for (N* p = h; p; p = p->next) Serial.print(p->v); Serial.println(); int* one = new int(7); Serial.println(*one); delete one; int* m = (int*)malloc(3 * sizeof(int)); m[1] = 4; Serial.println(m[1]); free(m);
+¦ char b[20]; strcpy(b, "hi"); strcat(b, "!"); Serial.println(b); Serial.println(atoi("42") + 1); Serial.println(atof("2.5")); snprintf(b, sizeof(b), "%d", 123456789); Serial.println(b); dtostrf(3.14159, 6, 2, b); Serial.println(b); strcpy(b, "a=5,7"); char* p = strchr(b, '='); Serial.println(p + 1); int x, y; Serial.println(sscanf("3 4", "%d %d", &x, &y)); Serial.println(x * y); char* t = strtok(b, "=,"); while (t) { Serial.println(t); t = strtok(NULL, "=,"); } Serial.println(strstr("hello", "ll")); Serial.println(strtol("ff", NULL, 16)); Serial.println(strncmp("abc", "abd", 2)); float f; char w[8]; Serial.println(sscanf("t1.5 abc", "t%f %s", &f, w)); Serial.println(f); Serial.println(w); itoa(255, b, 16); Serial.println(b); Serial.println(atol("99")); Serial.println(strrchr("a/b/c", '/')); strncpy(b, "abcdef", 3); b[3] = 0; Serial.println(b); Serial.println(strtof("1.25", NULL)); Serial.println(abs(-5) + labs(-6L));
+volatile bool fl = false; void isr() { fl = true; } ¦ attachInterrupt(digitalPinToInterrupt(12), isr, CHANGE); noInterrupts(); interrupts(); detachInterrupt(12); Serial.println(fl); pinMode(20, INPUT_PULLUP); Serial.println(digitalRead(20)); pinMode(20, OUTPUT); digitalWrite(20, HIGH); Serial.println(digitalRead(20)); randomSeed(5); long r = random(10); Serial.println(r < 10); Serial.println(constrain(15, 0, 10)); Serial.println(map(5, 0, 10, 0, 100)); Serial.println(min(3, 4)); Serial.println(sq(4)); delayMicroseconds(5); yield(); Serial.println(time_us_32() > 0); Serial.println(get_core_num());
+¦ randomSeed(42); Serial.println(random(1000)); Serial.println(random(1000)); Serial.println(random(10, 20)); srand(7); Serial.println(rand()); Serial.println(rand() % 100); Serial.println(RAND_MAX);
+class Motor { int a, b; public: Motor(int a, int b) { this->a = a; this->b = b; } void begin() { pinMode(a, OUTPUT); pinMode(b, OUTPUT); } void run(int p) { analogWrite(a, p > 0 ? p : 0); analogWrite(b, p < 0 ? -p : 0); } int id() { return a; } }; Motor ms[2] = {Motor(10, 11), Motor(14, 15)}; Motor mt[] = {{1, 2}, {3, 4}}; ¦ for (Motor& m : ms) { m.begin(); m.run(100); } for (int i = 0; i < 2; i++) ms[i].run(0); Serial.println(mt[1].id()); Motor* p = &ms[1]; Serial.println(p->id());
+int fact(int n) { return n <= 1 ? 1 : n * fact(n - 1); } int g(); int g() { return 4; } int later(int); ¦ Serial.println(fact(10)); Serial.println(g()); Serial.println(later(3)); Serial.printf("%d %u %ld %lu %c %% %-5d| %+d %5s %.3s %02X\n", -1, 3u, 4L, 5UL, 'x', 7, 8, "ab", "abcdef", 10); ¦ int later(int x) { return x + 1; }
+¦ int a = 5, b = 2; Serial.println(a / b); Serial.println((float)a / b); Serial.println(a & b); Serial.println(a && b); Serial.println(a > b ? a : b); a = b = 7; Serial.println(a); int c = (a++, a + 1); Serial.println(c); Serial.println(a++ + ++a); bool t = a; Serial.println(t); unsigned u = 1; Serial.println(u - 2 > 0); Serial.println(1 << 3 | 1); Serial.println(!a == false); a ? Serial.println("t") : Serial.println("f"); a += b -= 2; Serial.println(a);
+¦ long long v = 1234567890123LL; Serial.println(v); Serial.println(v % 1000); uint64_t w = v * 3; Serial.println(w); Serial.println(v / 7); Serial.println((uint32_t)v); Serial.println((double)v, 1); int64_t z = -5; Serial.println(z >> 1); Serial.println(z / 2);
+¦ Serial.println(3 and 4); Serial.println(not 1); Serial.println(1 or 0); Serial.println(int(3.9)); Serial.println(int{3}); Serial.println(1'000'000); Serial.println(0x1F); Serial.println(017); Serial.println(1e3); Serial.println(5u); Serial.println(2.f); Serial.println(.5); Serial.println('\x41'); Serial.println("\x41\102"); Serial.println(R"(a\n"b)"); Serial.println(__LINE__ > 0); Serial.println(__func__);
+¦ Serial.println((int)sizeof(bool) + sizeof(char) + sizeof(short) + sizeof(long) + sizeof(long long) + sizeof(float) + sizeof(void*)); int a[10]; Serial.println(sizeof a); Serial.println(sizeof(a[0])); struct { char c; int i; } s; Serial.println(sizeof(s)); Serial.println(sizeof(String)); Serial.println(sizeof(1.0f)); Serial.println(sizeof(size_t)); Serial.println(alignof(double));
+struct T { uint32_t last = 0; uint32_t every; T(uint32_t e) : every(e) {} bool ready() { if (millis() - last >= every) { last = millis(); return true; } return false; } explicit operator bool() const { return every > 0; } }; T t(5); ¦ int n = 0; uint32_t t0 = millis(); while (millis() - t0 < 23) if (t.ready()) n++; Serial.println(n >= 4 && n <= 5); if (t) Serial.println("on");
+auto twice(int x) -> int { return x * 2; } auto half(float x) { return x / 2; } inline int one() { return 1; } static int two() { return 2; } [[nodiscard]] int three() { return 3; } void none(void) {} int unused([[maybe_unused]] int a, int) { return 4; } ¦ Serial.println(twice(3)); Serial.println(half(3)); Serial.println(one() + two() + three() + unused(1, 2)); none();
+¦ auto sum = [](auto a, auto b) { return a + b; }; Serial.println(sum(1, 2)); Serial.println(sum(1.5, 2)); decltype(1.5f) z = 2; Serial.println(z); const auto& q = z; Serial.println(q); auto* p = &z; *p = 4; Serial.println(z); constexpr float K = 2.5f; Serial.println(K * 2);
+#include <Wire.h>⏎class Dev { TwoWire* w; uint8_t ad; public: Dev(TwoWire& x, uint8_t a) : w(&x), ad(a) {} bool ok() { w->beginTransmission(ad); return w->endTransmission() == 0; } }; Dev d(Wire, 0x77); ¦ Wire.setSDA(4); Wire.setSCL(5); Wire.begin(); Serial.println(d.ok());
+void pr(Print& p, int x) { p.print("x="); p.println(x); } void st(Stream& s) { s.println(s.available()); } ¦ pr(Serial, 5); st(Serial); Serial.write('A'); Serial.write("BC"); Serial.write((const uint8_t*)"DE", 2); Serial.println(); Serial.print(5, HEX); Serial.print(3.14159, 3); Serial.println(); size_t n = Serial.println("abc"); Serial.println(n); Serial.println(1234.5f); Serial.println((String) "s" + 1);
+! void f(int a) {} ¦ f();
+! ¦ int x = "abc";
+! ¦ const int x = 1; x = 2;
+! class A { int v; }; ¦ A a; a.v = 1;
+! class A { void f() {} }; ¦ A a; a.f();
+! class A { protected: int v; }; class B : public A {}; ¦ B b; b.v = 1;
+! class A { public: A(int x) {} }; A a; ¦
+! class A { public: A(int x) {} }; A a[2]; ¦
+! struct A { virtual int f() = 0; }; ¦ A a;
+! struct A { int f() { return 1; } }; struct B : A { int f() override { return 2; } }; ¦
+! ¦ int a[2] = {1.5, 2};
+! ¦ uint8_t a = {300};
+! ¦ String s = 5; String t = "a" + "b";
+! ¦ int k = 1; auto f = []() { return k; };
+! ¦ int k = 1; auto f = [k]() { k++; };
+! ¦ int k = 1; void (*f)() = [k]() {}; f();
+! int f() { return 1; } int f() { return 2; } ¦
+! int x = 1; int x = 2; ¦
+! struct A { int x; }; struct A { int y; }; ¦
+! ¦ for (int i = 0; i < 3; i++) {} Serial.println(i);
+! enum class E { A }; ¦ int x = E::A;
+! enum E { A }; ¦ E e = 1;
+! ¦ int* p = 5;
+! ¦ float f = 1; int* p = &f;
+! ¦ int x = 5; x();
+! ¦ float f = 5.5; int y = f % 2;
+! ¦ int a[3]; a = {1, 2, 3};
+! ¦ vector<int> v;
+¦ std::vector<int> v; v.push_back(4); Serial.println(v[0]);
+! #include <vector> ⏎vector<int> v; ¦
+! template<typename T> T mx(T a, T b) { return a; } ¦ mx(1, 2.5);
+!! int f(int); ¦ Serial.println(f(1));
+! ¦ switch (1) { case 1: break; case 1: break; }
+! ¦ int x; int x;
+! ¦ goto no;
+! void f() { return 1; } ¦
+! int f() { return; } ¦
+! int f() { } ¦
+! ¦ try { int x = 1; } catch (...) { }
+! ¦ String s = "a"; int n = s;
+! ¦ Serial.printn("a");
+! ¦ pinMode(5);
+! ¦ digitalwrite(5, HIGH);
+! struct P { int x; }; ¦ P p; p.y = 1;
+! struct P { int x; }; ¦ P* p; p.x = 1;
+! struct P { int x; }; ¦ P p; p->x = 1;
+! ¦ String s = 'a';
+! ¦ int x = 1 int y = 2;
+! ¦ char c = "a";
+! ¦ int f(int a) { return a; }
+! ¦ int n = 5; case 1: n = 2;
+! ¦ break;
+! ¦ int a = 5; a.x = 1;
+! class A { public: static void s() { v = 1; } int v; }; ¦
+! ¦ const char* s = "abc"; s[0] = 'd';
+! void f(int& x) {} ¦ f(5);
+! ¦ int x = nullptr;
+! ¦ bool b = "a" == 5;
+! int v = 1; ¦ v = v + ;
+! ¦ if (1) { Serial.println(1);
+! ¦ unsigned x = {-1};
+! void f(String& s) {} ¦ f("abc");
+! struct A { A(int, int) {} }; ¦ A a(1);
+! struct A { const int k = 1; }; ¦ A a; a.k = 2;
