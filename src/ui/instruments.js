@@ -1,4 +1,5 @@
 // Приборы: плата с экраном и светодиодами, показания, графики, осциллограф, переменные.
+import { gp } from '../sim/wires.js';
 import { h, clear, setText, css, num, ico, btn, saveFile, db } from './util.js';
 import { paintOled } from './view3d.js';
 import { boost } from './draw.js';
@@ -28,8 +29,8 @@ export class Readouts {
   constructor() { this.el = h('div.reads'); }
   build(sim) {
     const row = (g, name, pin, unit, f, title) => ({ g, name, pin, unit, f, title }); const c = sim.cfg, P = () => this.sim.phys; const R = []; if (sim.arm) return this.table(this.armRows(row, sim), ['Сервы', 'Инструмент', 'Поле']);
-    for (const s of c.lines) R.push(row('Датчики', `Линия, ${lineName(s)}`, `GP${s.pin}`, '', x => lineClean(x, x.cfg.lines.find(q => q.id === s.id)), 'Число, которое вернёт read_u16()'));
-    sim.rng_.forEach((r, i) => R.push(row('Датчики', `${r.type === 'us' ? 'HC-SR04' : 'Sharp'}, ${dirName[r.dir]}`, r.type === 'us' ? `GP${r.trig}, GP${r.echo}` : `GP${r.pin}`, 'см', x => { const d = x.truthDist(i); return d > 400 ? 'пусто' : num(d, 1); }, 'Настоящее расстояние до ближайшего предмета перед датчиком')));
+    for (const s of c.lines) R.push(row('Датчики', `Линия, ${lineName(s)}`, gp(s.pin), '', x => lineClean(x, x.cfg.lines.find(q => q.id === s.id)), 'Число, которое вернёт read_u16()'));
+    sim.rng_.forEach((r, i) => R.push(row('Датчики', `${r.type === 'us' ? 'HC-SR04' : 'Sharp'}, ${dirName[r.dir]}`, r.type === 'us' ? (r.trig === null && r.echo === null ? gp(null) : `${gp(r.trig)}, ${gp(r.echo)}`) : gp(r.pin), 'см', x => { const d = x.truthDist(i); return d > 400 ? 'пусто' : num(d, 1); }, 'Настоящее расстояние до ближайшего предмета перед датчиком')));
     if (c.imu) R.push(row('Датчики', 'BNO055, курс', 'I²C 0x29', '°', x => num(((x.phys.th * DEG) % 360 + 360) % 360, 1)));
     for (const [k, n, a, b] of [['l', 'левый', 2, 3], ['r', 'правый', 6, 7]]) R.push(row('Колёса', `Энкодер, ${n}`, `GP${a}, GP${b}`, 'отсч.', x => Math.round((k === 'l' ? x.phys.fl : x.phys.fr) / 2 / Math.PI * CPR), 'Накопленный поворот колеса с начала прогона'));
     for (const [k, n, a, b] of [['mL', 'левый', 10, 11], ['mR', 'правый', 14, 15]]) R.push(row('Колёса', `Мотор, ${n}`, `GP${a}, GP${b}`, '%', x => { const m = x[k]; return !m ? 0 : m.d === 0 ? (m.br > 0.5 ? 'тормоз' : 'выбег') : num(m.d * 100); }, 'Тяга: доля напряжения батареи со знаком'));

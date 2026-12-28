@@ -11,6 +11,23 @@ concurrency:
   group: pages
   cancel-in-progress: true
 jobs:
+  test:
+    name: Проверки ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          JOBS: 4
+          PART: ${{ matrix.part }}
   build:
     runs-on: ubuntu-latest
     steps:
@@ -20,7 +37,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm test
       - run: npm run build
       - run: mkdir site && cp output/buba-lab.html site/index.html && cp output/buba-lab.html site/buba-lab.html
       - uses: actions/configure-pages@v5
@@ -28,7 +44,7 @@ jobs:
         with:
           path: site
   deploy:
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     environment:
       name: github-pages

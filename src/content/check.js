@@ -1,6 +1,6 @@
 // Сверка с настоящим роботом: программа измеряет датчики линии и моторы, тренажёр подстраивает модель под эти числа.
 import { py, cpp } from './snips.js';
-const other = c => [...c.lines].sort((a, b) => a.y - b.y).filter((s, i, A) => i === 0 || i === A.length - 1).map(s => s.pin);
+const other = c => [...c.lines].sort((a, b) => a.y - b.y).filter((s, i, A) => i === 0 || i === A.length - 1).map(s => s.pin).filter(p => p !== null && p !== undefined);
 export function checkProgram(c, lang) {
   const [l, r] = [...other(c), 26, 27].slice(0, 2), big = c.oled === '128x64'; let s;
   if (lang === 'py') {
