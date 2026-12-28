@@ -1,0 +1,78 @@
+# Быстрая сверка: печать чисел, строки, ошибки, синтаксис, имена и экран на настоящей прошивке; в ветках ещё и обычные проверки.
+name: Язык и экран
+on:
+  push:
+    branches: [main, check]
+    paths: ['src/**', 'tests/**', '.github/workflows/lang.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: lang-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  UPY: 20260824-v1.29.0
+  CORE: rp2040:rp2040@4.4.1
+  LIBS: Adafruit SSD1306@2.5.18;Adafruit GFX Library@2.0.1;Adafruit NeoPixel@1.15.6;Adafruit BusIO@1.17.4
+  INDEX: https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json
+  RP2040JS: ${{ github.workspace }}/tmp/dep/node_modules/rp2040js
+  LITTLEFS: ${{ github.workspace }}/tmp/dep/node_modules/littlefs
+  UPY_UF2: ${{ github.workspace }}/tmp/dep/micropython.uf2
+jobs:
+  tests:
+    name: Проверки ${{ matrix.part }}
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          JOBS: 4
+          PART: ${{ matrix.part }}
+  exact:
+    name: Язык и экран ${{ matrix.lang }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        lang: [py, cpp]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Эмулятор и прошивка
+        run: |
+          mkdir -p tmp/dep && cd tmp/dep && npm init -y >/dev/null && npm i --no-audit --no-fund rp2040js@1.3.2 littlefs@0.1.0
+          mkdir -p node_modules/rp2040js/demo && curl -sSfL https://raw.githubusercontent.com/wokwi/rp2040js/v1.3.2/demo/bootrom.ts -o node_modules/rp2040js/demo/bootrom.ts
+          curl -sSfL https://micropython.org/resources/firmware/RPI_PICO-$UPY.uf2 -o micropython.uf2
+      - uses: actions/cache@v4
+        if: matrix.lang == 'cpp'
+        id: core
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: arduino-${{ env.CORE }}-${{ env.LIBS }}
+      - uses: arduino/setup-arduino-cli@v2
+        if: matrix.lang == 'cpp'
+      - name: Ядро и библиотеки
+        if: matrix.lang == 'cpp' && steps.core.outputs.cache-hit != 'true'
+        run: |
+          arduino-cli core update-index --additional-urls "$INDEX" && arduino-cli core install "$CORE" --additional-urls "$INDEX"
+          IFS=';' read -ra L <<< "$LIBS"; for l in "${L[@]}"; do arduino-cli lib install --no-deps "$l"; done
+      - run: ARDUINO_CLI=$(which arduino-cli) node tests/chip/screen.mjs ${{ matrix.lang }}
+      - run: ARDUINO_CLI=$(which arduino-cli) node tests/chip/lang.mjs ${{ matrix.lang }}
+        if: always()
+      - run: node tests/chip/names.mjs all
+        if: always() && matrix.lang == 'py'

@@ -16,6 +16,7 @@ const NOUPY = {
 export const BLOCK = Symbol('block');
 export const FL = { WAIT: 1, IRQ: 2, STOP: 4, PAUSE: 8, INT: 16 };
 
+const IOPS = { '+': '__iadd__', '-': '__isub__', '*': '__imul__', '/': '__itruediv__', '//': '__ifloordiv__', '%': '__imod__', '**': '__ipow__', '&': '__iand__', '|': '__ior__', '^': '__ixor__', '<<': '__ilshift__', '>>': '__irshift__' };
 export class Frame {
   constructor(code, globals, prev) { this.d = prev ? prev.d + 1 : 0; this.code = code; this.pc = 0; this.stack = []; this.loc = new Array(code.slots.length); this.globals = globals; this.prev = prev; this.blocks = []; this.fn = null; this.onRet = null; this.irq = false; this.root = false; this.gen = null; this.ns = null; this.genMode = null; this.line = 0; this.saved = null; }
 }
@@ -145,7 +146,7 @@ export class VM {
     if (o instanceof PyInst) {
       const v = o.d.get(n); if (v !== undefined) return v; const c = o.cls.find(n);
       if (c !== undefined) { if (c instanceof PyFunc) return new PyBound(o, c); if (c instanceof PyProp) return this.callSync(c.get, [o]); if (c instanceof PyStatic) return c.cls ? new PyBound(o.cls, c.f) : c.f; return c; }
-      if (o.nat) { const t = o.nat.$t; if (t.props && n in t.props) return t.props[n](this, o.nat); if (n in t.methods) return new PyNative(n, (vm, a, kw) => t.methods[n](vm, o.nat, a, kw)); }
+      if (o.nat !== undefined && o.nat !== null) { const t = o.nat.$t || o.cls.native; if (t.props && n in t.props) return t.props[n](this, o.nat); if (n in t.methods) return new PyNative(n, (vm, a, kw) => t.methods[n](vm, o.nat, a, kw)); }
       if (n === '__class__') return o.cls; if (n === '__dict__') { const d = new PyDict(); o.d.forEach((v2, k) => d.set(k, v2)); return d; }
       if (o.args) { if (n === 'args') return new PyTuple(o.args); if (n === 'value' || n === 'errno') return o.args.length ? o.args[0] : null; }
       const g = o.cls.find('__getattr__'); if (g) return this.callSync(g, [o, n]);
@@ -158,6 +159,7 @@ export class VM {
     if (o instanceof PyType) { const t = this.typeMethods[o.name]; if (o.statics && o.statics[n]) return o.statics[n]; if (t && t[n]) return new PyNative(n, (vm, a, kw) => t[n](vm, a[0], a.slice(1), kw)); if (o.statics && o.statics[n]) return o.statics[n]; if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`); }
     if (o && o.$t) { const t = o.$t; if (t.props && n in t.props) return t.props[n](this, o); if (n in t.methods) return new PyNative(n, (vm, a, kw) => t.methods[n](vm, o, a, kw)); if (n in t.consts) return t.consts[n]; throw perr('AttributeError', `'${t.name}' object has no attribute '${n}'`, near(n, [...Object.keys(t.methods), ...Object.keys(t.consts)])); }
     const tm = this.typeMethods[O.typeName(o)]; if (tm && tm[n]) return new PyNative(n, (vm, a, kw) => tm[n](vm, o, a, kw));
+    if (o instanceof PyProp && (n === 'setter' || n === 'getter' || n === 'deleter')) return new PyNative(n, (vm, a) => { const p = new PyProp(o.get); p.set = o.set; p.del = o.del; p[{ setter: 'set', getter: 'get', deleter: 'del' }[n]] = a[0]; return p; });
     if (o instanceof PyFunc && n === '__name__') return o.name; if (n === '__class__') return this.builtins.get('type').make(this, [o]);
     if (typeof o === 'object' && o instanceof PyFloat === false && o instanceof PyRange) { if (n === 'start') return o.a; if (n === 'stop') return o.b; if (n === 'step') return o.c; }
     throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '${n}'`, o === null ? `Слева от точки стоит None. Проверь, что значение было получено до обращения к .${n}.` : NOUPY[O.typeName(o) + '.' + n] || near(n, Object.keys(tm || {})));
@@ -174,14 +176,14 @@ export class VM {
     if (o instanceof PyArray) { if (k instanceof PySlice) { const r = new PyArray(o.code, O.sliceIdx(k, o.a.length).r.map(i => o.a[i])); r.isF = o.isF; return r; } const v = o.a[O.seqIndex(k, o.a.length, 'array')]; return o.isF ? new PyFloat(v) : v; }
     if (o instanceof PyBytes) { if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, o.b.length); if (o.view && c === 1) { const x = new PyBytes(o.b.subarray(a, Math.max(a, b)), true); x.view = true; return x; } return new PyBytes(Uint8Array.from(r.map(i => o.b[i])), o.mut); } return o.b[O.seqIndex(k, o.b.length, o.mut ? 'bytearray' : 'bytes')]; }
     if (o instanceof PyRange) { if (k instanceof PySlice) return new PyList(O.sliceIdx(k, o.n, true).r.map(i => o.a + o.c * i)); return o.a + o.c * O.seqIndex(k, o.n, 'range'); }
-    if (o && o.$t && o.$t.getitem) return o.$t.getitem(this, o, k); if (o instanceof PyInst) { const m = o.cls.find('__getitem__'); if (m) return this.callSync(m, [o, k]); }
+    if (o && o.$t && o.$t.getitem) return o.$t.getitem(this, o, k); if (o instanceof PyInst) { const m = o.cls.find('__getitem__'); if (m) return this.callSync(m, [o, k]); if (o.nat instanceof Object) return this.getitem(o.nat, k); }
     throw perr('TypeError', `'${O.typeName(o)}' object isn't subscriptable`, o === null ? 'Значение None нельзя индексировать.' : o instanceof PyFunc || o instanceof PyNative ? 'Квадратные скобки стоят после функции. Вызов функции пишется в круглых скобках.' : '');
   }
   setitem(o, k, v) {
     if (o instanceof PyList) { if (typeof k === 'number' && k >= 0 && k < o.a.length) { o.a[k] = v; return; } if (k instanceof PySlice) { const { a, b, c, r } = O.sliceIdx(k, o.a.length), src = O.toArr(this, v); if (c === 1) o.a.splice(a, Math.max(0, b - a), ...src); else r.forEach((i, j) => { o.a[i] = src[j]; }); return; } o.a[O.seqIndex(k, o.a.length, 'list')] = v; return; }
     if (o instanceof PyDict) { o.set(k, v); return; } if (o instanceof PyArray) { o.a[O.seqIndex(k, o.a.length, 'array')] = o.isF ? Math.fround(O.num(v)) : wrapArr(o.code, O.int(v)); return; }
     if (o instanceof PyBytes && o.mut) { if (k instanceof PySlice) { const { a } = O.sliceIdx(k, o.b.length); o.b.set(v instanceof PyBytes ? v.b : O.toArr(this, v), a); return; } o.b[O.seqIndex(k, o.b.length, 'bytearray')] = O.int(v); return; }
-    if (o && o.$t && o.$t.setitem) { o.$t.setitem(this, o, k, v); return; } if (o instanceof PyInst) { const m = o.cls.find('__setitem__'); if (m) { this.callSync(m, [o, k, v]); return; } }
+    if (o && o.$t && o.$t.setitem) { o.$t.setitem(this, o, k, v); return; } if (o instanceof PyInst) { const m = o.cls.find('__setitem__'); if (m) { this.callSync(m, [o, k, v]); return; } if (o.nat instanceof Object) return this.setitem(o.nat, k, v); }
     throw perr('TypeError', `'${O.typeName(o)}' object doesn't support item assignment`, o instanceof PyTuple ? 'Кортеж (в круглых скобках) изменять нельзя. Используй список в квадратных скобках.' : typeof o === 'string' ? 'Строку нельзя изменить по частям, создай новую.' : '');
   }
   importModule(name) {
@@ -227,13 +229,13 @@ export class VM {
             case 6 /*STOREC*/: f.loc[a].v = st.pop(); break;
             case 7 /*LOADG*/: { let v = f.globals.get(a); if (v === undefined) { v = this.builtins.get(a); if (v === undefined) throw this.noName(a, f); } st.push(v); break; }
             case 8 /*STOREG*/: f.globals.set(a, st.pop()); break;
-            case 9 /*DELG*/: if (!f.globals.delete(a)) throw this.noName(a, f); break; case 4 /*DELF*/: f.loc[a] = undefined; break;
+            case 9 /*DELG*/: if (!f.globals.delete(a)) throw O.FP.dbl ? this.noName(a, f) : perr('KeyError', a, `Переменной ${a} нет, удалять нечего.`); break; case 4 /*DELF*/: f.loc[a] = undefined; break;
             case 10 /*LOADN*/: { let v = f.ns.get(a); if (v === undefined) v = f.globals.get(a); if (v === undefined) v = this.builtins.get(a); if (v === undefined) throw this.noName(a, f); st.push(v); break; }
             case 11 /*STOREN*/: f.ns.set(a, st.pop()); break;
             case 12 /*POP*/: st.pop(); break; case 13 /*DUP*/: st.push(st[st.length - 1]); break; case 14 /*DUP2*/: st.push(st[st.length - 2], st[st.length - 1]); break;
             case 15 /*ROT2*/: { const x = st.pop(), y = st.pop(); st.push(x, y); break; } case 16 /*ROT3*/: { const x = st.pop(), y = st.pop(), z = st.pop(); st.push(x, z, y); break; }
             case 17 /*BIN*/: { const y = st.pop(), k = st.length - 1; st[k] = a(this, st[k], y); break; }
-            case 18 /*IBIN*/: { const y = st.pop(), k = st.length - 1, x = st[k]; if (x instanceof PyList && a[1] === '+') { x.a.push(...O.toArr(this, y)); } else st[k] = a[0](this, x, y); break; }
+            case 18 /*IBIN*/: { const y = st.pop(), k = st.length - 1, x = st[k]; if (x instanceof PyList && a[1] === '+') { x.a.push(...O.toArr(this, y)); } else if (x instanceof PyInst && x.cls.find(IOPS[a[1]])) st[k] = this.callSync(x.cls.find(IOPS[a[1]]), [x, y]); else st[k] = a[0](this, x, y); break; }
             case 19 /*UN*/: { const k = st.length - 1; st[k] = a(this, st[k]); break; } case 20 /*NOT*/: { const k = st.length - 1; st[k] = !truth(this, st[k]); break; }
             case 21 /*CMP*/: { const y = st.pop(), k = st.length - 1; st[k] = a(this, st[k], y); break; }
             case 22 /*JMP*/: f.pc = a; break;
@@ -270,12 +272,12 @@ export class VM {
             case 51 /*UNPACK*/: { const v = st.pop(); const x = v instanceof PyTuple || v instanceof PyList ? v.a : O.toArr(this, v); if (x.length !== a) throw perr('ValueError', x.length > a ? `too many values to unpack (expected ${a})` : `need more than ${x.length} values to unpack`, `Слева переменных: ${a}, а значений справа: ${x.length}.`); for (let i = a - 1; i >= 0; i--) st.push(x[i]); break; }
             case 52 /*UNPACKX*/: { const x = O.toArr(this, st.pop()), [b, e] = a; if (x.length < b + e) throw perr('ValueError', `need more than ${x.length} values to unpack`); for (let i = x.length - 1; i >= x.length - e; i--) st.push(x[i]); st.push(new PyList(x.slice(b, x.length - e))); for (let i = b - 1; i >= 0; i--) st.push(x[i]); break; }
             case 53 /*MKFN*/: { const kd = st.pop().a, d = st.pop().a; const fn = new PyFunc(a[0], f.globals, d, a[1].length ? new Map(a[1].map((k, i) => [k, kd[i]])) : null, a[0].free.map(x => f.loc[x[0]])); st.push(fn); break; }
-            case 54 /*MKCLASS*/: { const bl = st.pop().a, nt = bl.find(b => b instanceof NType) || null, bases = bl.filter(b => b instanceof PyClass); const nf = new Frame(a, f.globals, f); nf.ns = new Map(); nf.onRet = () => { const c = new PyClass(a.name, bases, nf.ns); if (nt) c.native = nt; for (const v of nf.ns.values()) if (v instanceof PyFunc) v.cls = c; else if (v instanceof PyProp && v.get) { v.get.cls = c; } return c; }; for (const [from, to] of a.free) nf.loc[to] = f.loc[from]; this.f = nf; break; }
+            case 54 /*MKCLASS*/: { const bl = st.pop().a, pt = bl.find(b => b instanceof PyType), nt = bl.find(b => b instanceof NType) || (pt && pt.name !== 'object' ? { name: pt.name, make: (vm, x, kw) => pt.make(vm, x, kw && kw.size ? kw : null), methods: this.typeMethods[pt.name] || {}, consts: {}, py: true } : null), bases = bl.filter(b => b instanceof PyClass); const nf = new Frame(a, f.globals, f); nf.ns = new Map(); nf.onRet = () => { const c = new PyClass(a.name, bases, nf.ns); if (nt) c.native = nt; for (const v of nf.ns.values()) if (v instanceof PyFunc) v.cls = c; else if (v instanceof PyProp && v.get) { v.get.cls = c; } return c; }; for (const [from, to] of a.free) nf.loc[to] = f.loc[from]; this.f = nf; break; }
             case 71 /*CELL*/: { const self = st.pop(); st.push(new PyNative('super', () => new PySuper(f.fn.cls, self instanceof Cell ? self.v : self))); st.push(st.pop().fn()); break; }
             case 55 /*TRYE*/: f.blocks.push({ kind: 'e', pc: a }); break; case 56 /*TRYF*/: f.blocks.push({ kind: 'f', pc: a[0], tmp: a[1] }); break; case 57 /*POPB*/: f.blocks.pop(); break;
             case 58 /*ENDF*/: { const m = f.loc[a]; if (m) { f.loc[a] = null; if (m.r === 'raise') { this.raise(m.exc); } else if (m.r === 'return') { let hit = false; while (f.blocks.length) { const b = f.blocks.pop(); if (b.kind === 'f') { f.loc[b.tmp] = m; f.pc = b.pc; hit = true; break; } } if (!hit) this.ret(f, m.v); } else { let hit = false; while (f.blocks.length > m.a.depth) { const b = f.blocks.pop(); if (b.kind === 'f') { f.loc[b.tmp] = m; f.pc = b.pc; hit = true; break; } } if (!hit) f.pc = m.a.pc; } } break; }
             case 59 /*EXCM*/: { const t = st.pop(), e = st.pop(); const ts = t instanceof PyTuple ? t.a : [t]; if (!ts.every(c => c instanceof PyClass)) throw perr('TypeError', 'exception type expected'); st.push(ts.some(c => e.cls.isSub(c))); break; }
-            case 60 /*RAISE*/: { let e = st.pop(); if (e instanceof PyClass) { e = mkExc(e, []); } if (!O.isExcInst(e)) throw perr('TypeError', 'exceptions must derive from BaseException'); if (a !== true) e.tb = undefined; this.raise(e); break; }
+            case 60 /*RAISE*/: { if (a === 'none') throw perr('RuntimeError', 'No active exception to reraise', 'raise без исключения пишут внутри except: он повторяет пойманную ошибку.'); if (Array.isArray(a)) throw perr(...a); let e = st.pop(); if (e instanceof PyClass) { e = mkExc(e, []); } if (!O.isExcInst(e)) throw perr('TypeError', 'exceptions must derive from BaseException'); if (a !== true) e.tb = undefined; this.raise(e); break; }
             case 70 /*ASSERT*/: { const m = st.pop(); const er = perr('AssertionError', m === undefined ? undefined : m); throw er; }
             case 62 /*WENTER*/: { const o = st.pop(); if (o && o.$t) { st.push(o.$t.methods.__enter__ ? o.$t.methods.__enter__(this, o, []) : o); break; } const m = o instanceof PyInst && o.cls.find('__enter__'); if (!m) throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '__enter__'`); this.call(m, [o], null); break; }
             case 63 /*WEXIT*/: { const o = f.loc[a[0]], m = f.loc[a[1]]; if (o.$t) { if (o.$t.methods.__exit__) o.$t.methods.__exit__(this, o, []); break; } const x = o.cls.find('__exit__'), ex = m && m.r === 'raise' ? m.exc : null; if (truth(this, this.callSync(x, [o, ex ? ex.cls : null, ex, null])) && ex) f.loc[a[1]] = null; break; }
@@ -321,7 +323,7 @@ export class VM {
     const file = name.replace(/\./g, '/') + '.py'; let code; try { code = compilePython(this.files.get(file), file); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; const er = perr('SyntaxError', `${e.message} (${file}, строка ${e.line})`, e.hint); er.exc.tb = [{ file, line: e.line, name: '<module>' }]; throw er; }
     const g = new Map([['__name__', name]]), m = new PyModule(name, g); this.modules.set(name, m); const f = new Frame(code, g, this.f); f.onRet = () => m; this.f = f;
   }
-  execStr(src, g) { let code; try { code = compilePython(src, '<string>'); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; throw perr('SyntaxError', `${e.message} (строка ${e.line})`, e.hint); } const f = new Frame(code, g || this.f.globals, this.f); f.onRet = () => null; this.f = f; return BLOCK; }
+  execStr(src, d) { const g = d instanceof PyDict ? new Map(O.toArr(this, d).map(k => [k, d.get(k)])) : d; let code; try { code = compilePython(src, '<string>'); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; throw perr(e.type || 'SyntaxError', `${e.message} (строка ${e.line})`, e.hint); } const f = new Frame(code, g || this.f.globals, this.f); f.onRet = () => { if (d instanceof PyDict) g.forEach((v, k) => d.set(k, v)); return null; }; this.f = f; return BLOCK; }
   unbound(n) { return perr('NameError', `local variable referenced before assignment`, `Переменной ${n} ещё не присвоено значение внутри функции. Если она создана снаружи и ты меняешь её здесь, добавь в начало функции строку: global ${n}`); }
   noName(n, f) {
     const all = [...f.globals.keys(), ...this.builtins.keys(), ...f.code.slots]; const mods = { sleep: 'time', sleep_ms: 'time', sleep_us: 'time', ticks_ms: 'time', ticks_us: 'time', ticks_diff: 'time', Pin: 'machine', PWM: 'machine', ADC: 'machine', I2C: 'machine', Timer: 'machine', time_pulse_us: 'machine', disable_irq: 'machine', enable_irq: 'machine', NeoPixel: 'neopixel', sin: 'math', cos: 'math', pi: 'math', sqrt: 'math', atan2: 'math', array: 'array', machine: '', time: '', math: '', random: '' };

@@ -1,9 +1,9 @@
 // Токенизатор и парсер Python (подмножество, соответствующее MicroPython).
 // Результат — AST из простых объектов {t: тип, l: строка, ...}.
-import { FP } from './pyobj.js'; import { parse } from './mpfloat.js';
+import { FP, ELL } from './pyobj.js'; import { parse } from './mpfloat.js';
 
 export class PySyntaxError extends Error {
-  constructor(msg, line, col, hint) { super(msg); this.line = line; this.col = col; this.hint = hint || ''; }
+  constructor(msg, line, col, hint) { super(msg); this.line = line; this.col = col; this.hint = hint || ''; this.type = /^(?:в отступе смешаны|отступ не совпадает|лишний отступ)/.test(msg) ? 'IndentationError' : 'SyntaxError'; }
 }
 
 const KW = new Set(['False','None','True','and','as','assert','async','await','break','class','continue','def','del','elif','else','except','finally','for','from','global','if','import','in','is','lambda','nonlocal','not','or','pass','raise','return','try','while','with','yield']);
@@ -58,7 +58,7 @@ export function tokenize(src, startLine = 1) {
       if (/^0[xXbBoO]/.test(s)) push('INT', s.length > 14 ? BigInt(s) : Number(s), col);
       else if (/[.eE]/.test(s)) push('FLOAT', FP.dbl ? parseFloat(s) : parse(s), col);
       else {
-        if (/^0\d/.test(s) && !/^0+$/.test(s)) err('целое число не может начинаться с нуля', 'Для восьмеричных чисел пиши 0o17, для двоичных 0b101.');
+        if (/^0\d/.test(s) && !/^0+$/.test(s) && FP.dbl) err('целое число не может начинаться с нуля', 'Для восьмеричных чисел пиши 0o17, для двоичных 0b101.');
         push('INT', s.length > 15 ? BigInt(s) : Number(s), col);
       }
       continue;
@@ -416,7 +416,7 @@ export class Parser {
         this.err(`служебное слово «${t.v}» стоит не на месте`);
         break;
       case 'OP':
-        if (t.v === '...') { this.p++; return { t: 'Const', v: null, l }; }
+        if (t.v === '...') { this.p++; return { t: 'Const', v: ELL, l }; }
         if (t.v === '(') {
           this.p++; if (this.eat(')')) return { t: 'Tuple', items: [], l };
           if (this.is('yield')) { const y = this.yieldExpr(); this.need(')'); return y; }

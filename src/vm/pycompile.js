@@ -1,6 +1,6 @@
 // Компилятор AST Python → байткод виртуальной машины.
 import { parsePython, PySyntaxError } from './pyparse.js';
-import { BINOPS, CMPOPS, UNOPS, PyFloat, PyBytes } from './pyobj.js';
+import { BINOPS, CMPOPS, UNOPS, FP, PyFloat, PyBytes } from './pyobj.js';
 
 export const OP = {}; let opN = 0;
 for (const n of ['LINE', 'CONST', 'LOADF', 'STOREF', 'DELF', 'LOADC', 'STOREC', 'LOADG', 'STOREG', 'DELG', 'LOADN', 'STOREN', 'POP', 'DUP', 'DUP2', 'ROT2', 'ROT3', 'BIN', 'IBIN', 'UN', 'NOT', 'CMP', 'JMP', 'JF', 'JT', 'JFK', 'JTK', 'ATTR', 'SATTR', 'DATTR', 'INDEX', 'SINDEX', 'DINDEX', 'TUPLE', 'LIST', 'SET', 'DICT', 'LAPPEND', 'LEXTEND', 'SADD', 'DSET', 'DUPD', 'L2T', 'SLICE', 'CALL', 'CALLK', 'CALLX', 'CALLM', 'RET', 'ITER', 'FORIT', 'UNPACK', 'UNPACKX', 'MKFN', 'MKCLASS', 'TRYE', 'TRYF', 'POPB', 'ENDF', 'EXCM', 'RAISE', 'UNWJ', 'WENTER', 'WEXIT', 'IMPORT', 'FROMI', 'STARI', 'YIELD', 'FMT', 'JOIN', 'ASSERT', 'CELL', 'DEFINE',
@@ -76,8 +76,8 @@ export class Compiler {
     let slot; if (p.globals.has(n)) return null; if (p.locals.has(n) && !p.nonlocals.has(n) && !n.startsWith('.')) { slot = p.locals.get(n); if (!p.cellNames.has(n)) return null; } else { slot = this.free(n, p); if (slot === null) return null; }
     const my = s.code.slots.length; s.code.slots.push(n); s.freeNames.set(n, my); s.code.free.push([slot, my]); return my;
   }
-  load(n) { const [k, i] = this.resolve(n); this.emit({ g: OP.LOADG, n: OP.LOADN, f: OP.LOADF, c: OP.LOADC }[k], k === 'g' || k === 'n' ? n : i); }
-  store(n) { const [k, i] = this.resolve(n); this.emit({ g: OP.STOREG, n: OP.STOREN, f: OP.STOREF, c: OP.STOREC }[k], k === 'g' || k === 'n' ? n : i); }
+  load(n) { (this.s.done || (this.s.done = new Set())).add(n); const [k, i] = this.resolve(n); this.emit({ g: OP.LOADG, n: OP.LOADN, f: OP.LOADF, c: OP.LOADC }[k], k === 'g' || k === 'n' ? n : i); }
+  store(n) { (this.s.done || (this.s.done = new Set())).add(n); const [k, i] = this.resolve(n); this.emit({ g: OP.STOREG, n: OP.STOREN, f: OP.STOREF, c: OP.STOREC }[k], k === 'g' || k === 'n' ? n : i); }
 
   assign(t) {
     switch (t.t) {
@@ -122,10 +122,11 @@ export class Compiler {
       }
       case 'Return': if (S.kind !== 'fn') this.err('return стоит вне функции', s.l, 'Команда return работает только внутри def.'); s.v ? this.expr(s.v) : this.emit(OP.CONST, null); this.emit(OP.RET); break;
       case 'Pass': break;
-      case 'Global': s.names.forEach(n => { S.globals.add(n); }); break; case 'Nonlocal': break;
+      case 'Global': s.names.forEach(n => { const q = S.done || (S.done = new Set()); if (q.has(n) && (S.kind === 'fn' || !FP.dbl)) this.err(`имя ${n} уже использовано в функции до строки global`, s.l, 'Перенеси global в самое начало функции.'); S.globals.add(n); }); break;
+      case 'Nonlocal': if (S.kind !== 'fn') this.err('nonlocal стоит вне функции', s.l, 'nonlocal нужен только во вложенной функции, для переменных самой программы пиши global.'); s.names.forEach(n => { let p = S.parent; while (p && !(p.kind === 'fn' && p.locals.has(n))) p = p.parent; if (!p) this.err(`во внешней функции нет переменной ${n}`, s.l, 'Если переменная объявлена вне функций, пиши global.'); }); break;
       case 'Def': this.fn(s, s.name, s.params, s.body, false); s.decs.slice().reverse().forEach(d => { this.expr(d); this.emit(OP.ROT2); this.emit(OP.CALL, 1); }); this.store(s.name); break;
       case 'Class': this.cls(s); s.decs.slice().reverse().forEach(d => { this.expr(d); this.emit(OP.ROT2); this.emit(OP.CALL, 1); }); this.store(s.name); break;
-      case 'Raise': if (s.e) this.expr(s.e); else { const t = S.excTmp[S.excTmp.length - 1]; if (t === undefined) this.err('raise без исключения можно писать только внутри except', s.l); this.emit(OP.LOADF, t); } this.emit(OP.RAISE); break;
+      case 'Raise': if (s.e) this.expr(s.e); else { const t = S.excTmp[S.excTmp.length - 1]; if (t === undefined) { if (FP.dbl) this.err('raise без исключения можно писать только внутри except', s.l); this.emit(OP.RAISE, 'none'); break; } this.emit(OP.LOADF, t); } this.emit(OP.RAISE); break;
       case 'Assert': this.expr(s.e); { const j = this.emit(OP.JT); s.m ? this.expr(s.m) : this.emit(OP.CONST, undefined); this.emit(OP.ASSERT); this.patch(j); } break;
       case 'Del': for (const t of s.targets) { if (t.t === 'Name') { const [k, i] = this.resolve(t.id); this.emit(k === 'g' ? OP.DELG : OP.DELF, k === 'g' ? t.id : i); } else if (t.t === 'Index') { this.expr(t.e); this.sub(t.ix); this.emit(OP.DINDEX); } else if (t.t === 'Attr') { this.expr(t.e); this.emit(OP.DATTR, t.name); } } break;
       case 'Import': for (const n of s.names) { this.emit(OP.IMPORT, n.n); this.store(n.as || n.n.split('.')[0]); } break;
@@ -185,7 +186,7 @@ export class Compiler {
     };
     go(0); acc >= 0 ? this.emit(OP.LOADF, acc) : this.emit(OP.CONST, null); this.emit(OP.RET); this.s = outer; this.emit(OP.MKFN, [code, []]); this.expr(first); this.emit(OP.ITER); this.emit(OP.CALL, 1);
   }
-  items(list, op) { const k = list.findIndex(x => x.t === 'Star'); if (k < 0) { list.forEach(x => this.expr(x)); this.emit(op, list.length); return; } this.emit(OP.LIST, 0); for (const x of list) { if (x.t === 'Star') { this.expr(x.e); this.emit(OP.LEXTEND); } else { this.expr(x); this.emit(OP.LAPPEND); } } if (op === OP.TUPLE) this.emit(OP.L2T); if (op === OP.SET) this.emit(OP.L2T, 'set'); }
+  items(list, op) { const k = list.findIndex(x => x.t === 'Star'); if (k >= 0 && !FP.dbl) this.err('распаковку *x внутри списка или кортежа плата не понимает', list[k].l, 'Сложи списки знаком +: list(x) + [1]. Звёздочка разрешена в вызове функции, f(*x), и слева от знака равно, a, *b = x.'); if (k < 0) { list.forEach(x => this.expr(x)); this.emit(op, list.length); return; } this.emit(OP.LIST, 0); for (const x of list) { if (x.t === 'Star') { this.expr(x.e); this.emit(OP.LEXTEND); } else { this.expr(x); this.emit(OP.LAPPEND); } } if (op === OP.TUPLE) this.emit(OP.L2T); if (op === OP.SET) this.emit(OP.L2T, 'set'); }
   expr(e) {
     const l0 = this.line; if (e.l) this.line = e.l;
     switch (e.t) {
@@ -213,6 +214,7 @@ export class Compiler {
     this.line = l0;
   }
   call(e) {
+    const two = e.kw.find((k, i) => k.n && e.kw.findIndex(q => q.n === k.n) < i); if (two) { this.line = e.l; if (FP.dbl) this.err(`аргумент ${two.n} указан дважды`, e.l); this.emit(OP.RAISE, ['TypeError', `function got multiple values for argument '${two.n}'`, `Аргумент ${two.n} указан дважды.`]); return; }
     if (e.star) { this.expr(e.f); this.emit(OP.LIST, 0); for (const a of e.args) { if (a.t === 'Star') { this.expr(a.e); this.emit(OP.LEXTEND); } else { this.expr(a); this.emit(OP.LAPPEND); } } this.emit(OP.DICT, 0); for (const k of e.kw) { if (k.n) { this.emit(OP.CONST, k.n); this.expr(k.v); this.emit(OP.DSET); } else { this.expr(k.v); this.emit(OP.DUPD); } } this.line = e.l; this.emit(OP.CALLX); return; }
     if (e.f.t === 'Attr' && !e.kw.length) { this.expr(e.f.e); e.args.forEach(a => this.expr(a)); this.line = e.l; this.emit(OP.CALLM, [e.f.name, e.args.length]); return; }
     this.expr(e.f); if (e.f.t === 'Name' && e.f.id === 'super' && !e.args.length && this.s.kind === 'fn') { this.emit(OP.POP); this.emit(OP.LOADF, 0); this.emit(OP.CELL); return; }

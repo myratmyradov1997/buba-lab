@@ -38,12 +38,14 @@ export class PyErr extends Error { constructor(exc) { super('py'); this.exc = ex
 export const EXC = {};
 function mk(name, base) { EXC[name] = new PyClass(name, base ? [EXC[base]] : [], new Map()); EXC[name].isExc = true; }
 mk('BaseException'); mk('Exception', 'BaseException'); mk('KeyboardInterrupt', 'BaseException'); mk('SystemExit', 'BaseException'); mk('GeneratorExit', 'BaseException');
-for (const [n, b] of [['StopIteration', 'Exception'], ['ArithmeticError', 'Exception'], ['ZeroDivisionError', 'ArithmeticError'], ['OverflowError', 'ArithmeticError'], ['LookupError', 'Exception'], ['IndexError', 'LookupError'], ['KeyError', 'LookupError'], ['TypeError', 'Exception'], ['ValueError', 'Exception'], ['UnicodeError', 'ValueError'], ['NameError', 'Exception'], ['AttributeError', 'Exception'], ['RuntimeError', 'Exception'], ['NotImplementedError', 'RuntimeError'], ['OSError', 'Exception'], ['ImportError', 'Exception'], ['MemoryError', 'Exception'], ['AssertionError', 'Exception'], ['SyntaxError', 'Exception'], ['EOFError', 'Exception']]) mk(n, b);
+for (const [n, b] of [['StopIteration', 'Exception'], ['ArithmeticError', 'Exception'], ['ZeroDivisionError', 'ArithmeticError'], ['OverflowError', 'ArithmeticError'], ['LookupError', 'Exception'], ['IndexError', 'LookupError'], ['KeyError', 'LookupError'], ['TypeError', 'Exception'], ['ValueError', 'Exception'], ['UnicodeError', 'ValueError'], ['NameError', 'Exception'], ['AttributeError', 'Exception'], ['RuntimeError', 'Exception'], ['NotImplementedError', 'RuntimeError'], ['OSError', 'Exception'], ['ImportError', 'Exception'], ['MemoryError', 'Exception'], ['AssertionError', 'Exception'], ['SyntaxError', 'Exception'], ['IndentationError', 'SyntaxError'], ['EOFError', 'Exception']]) mk(n, b);
 export function mkExc(cls, args) { const e = new PyInst(cls); e.args = args; return e; }
 export function perr(name, msg, hint) { const e = mkExc(EXC[name], msg === undefined ? [] : [msg]); e.hint = hint; return new PyErr(e); }
 export const isExcInst = e => e instanceof PyInst && e.cls.mro.includes(EXC.BaseException);
 
 // ---- типы
+export const ELL = { $t: { name: 'ellipsis', methods: {}, consts: {}, str: () => 'Ellipsis' } }; // значение …
+export const pyNat = o => o.nat !== undefined && o.nat !== null && !o.nat.$t; // класс, унаследованный от list, dict, int…
 export function typeName(v) {
   if (v === null || v === undefined) return 'NoneType';
   switch (typeof v) { case 'number': case 'bigint': return 'int'; case 'boolean': return 'bool'; case 'string': return 'str'; }
@@ -77,7 +79,7 @@ let oidN = 0; const oids = new WeakMap(); export const oid = o => { let i = oids
 // Порядок элементов на плате задаёт хеш-таблица (py/map.c), а не порядок добавления. В задачах на тестах (FP.dbl) порядок как в обычном Python.
 const ALLOC = [0, 2, 4, 6, 8, 10, 12, 17, 23, 29, 37, 47, 59, 73, 97, 127, 167, 223, 293, 389, 521, 691, 919, 1223, 1627, 2161, 3229, 4831, 7243, 10861, 16273, 24407, 36607, 54907], DEL = [null, 0], HS = new Map(), ENC = new TextEncoder();
 const bhash = b => { let h = 5381; for (const c of b) h = (h * 33 ^ c) & 0xff; return h & 0xff || 1; }, small = x => (x << 1) >> 1;
-function fhash(v) { const f = new Float32Array([v]), i = new Uint32Array(f.buffer)[0], e = (i >>> 23 & 255) - 127, m = i & 0x7fffff | 0x800000; let r = e < 0 ? i & 0x7fffffff : e <= 23 ? (m >>> (23 - e)) ^ (m & ((1 << (23 - e)) - 1)) : e < 31 ? m << (e - 23) : m; if (i >>> 31) r = -r; return small(r | 0); }
+const fhash = v => Number.isFinite(v) ? small(Math.max(-2147483648, Math.min(2147483647, Math.trunc(v)))) : 0; // порт rp2 берёт целую часть
 export function phash(k) {
   switch (typeof k) { case 'string': { let h = HS.get(k); if (h === undefined) { h = bhash(ENC.encode(k)); if (HS.size < 4000) HS.set(k, h); } return h; } case 'boolean': return +k; case 'number': case 'bigint': return Number(BigInt.asIntN(31, BigInt(k))); }
   if (k === null) return 6; if (k instanceof PyFloat) return fhash(k.v); if (k instanceof PyBytes) return bhash(k.b); if (k instanceof PyTuple) return small(k.a.reduce((s, x) => s + phash(x) | 0, 0x10037a10)); return 0x20010000 + oid(k) * 16;
@@ -115,7 +117,7 @@ export function truth(vm, v) {
   switch (typeof v) { case 'number': return v !== 0; case 'string': return v !== ''; case 'bigint': return v !== 0n; }
   if (v instanceof PyFloat) return v.v !== 0; if (v instanceof PyList || v instanceof PyTuple || v instanceof PyArray) return v.a.length > 0;
   if (v instanceof PyDict || v instanceof PySet) return v.size > 0; if (v instanceof PyView) return v.d.size > 0; if (v instanceof PyBytes) return v.b.length > 0; if (v instanceof PyRange) return v.n > 0;
-  if (v instanceof PyInst) { let m = v.cls.find('__bool__'); if (m) return truth(vm, vm.callSync(m, [v])); m = v.cls.find('__len__'); if (m) return truth(vm, vm.callSync(m, [v])); }
+  if (v instanceof PyInst) { let m = v.cls.find('__bool__'); if (m) return truth(vm, vm.callSync(m, [v])); m = v.cls.find('__len__'); if (m) return truth(vm, vm.callSync(m, [v])); if (pyNat(v)) return truth(vm, v.nat); }
   return true;
 }
 export function eq(vm, a, b) {
@@ -126,8 +128,8 @@ export function eq(vm, a, b) {
   if (a instanceof PyBytes && b instanceof PyBytes) return a.b.length === b.b.length && a.b.every((x, i) => x === b.b[i]);
   if (a instanceof PyDict && b instanceof PyDict) { if (a.size !== b.size) return false; for (const [h, e] of a.m) { const o = b.m.get(h); if (!o || !eq(vm, e[1], o[1])) return false; } return true; }
   if (a instanceof PySet && b instanceof PySet) { if (a.size !== b.size) return false; for (const h of a.m.keys()) if (!b.m.has(h)) return false; return true; }
-  if (a instanceof PyInst) { const m = a.cls.find('__eq__'); if (m) return truth(vm, vm.callSync(m, [a, b])); }
-  if (b instanceof PyInst) { const m = b.cls.find('__eq__'); if (m) return truth(vm, vm.callSync(m, [b, a])); }
+  if (a instanceof PyInst) { const m = a.cls.find('__eq__'); if (m) return truth(vm, vm.callSync(m, [a, b])); if (pyNat(a)) return eq(vm, a.nat, b); }
+  if (b instanceof PyInst) { const m = b.cls.find('__eq__'); if (m) return truth(vm, vm.callSync(m, [b, a])); if (pyNat(b)) return eq(vm, a, b.nat); }
   if (a.$t && a.$t.eq) return a.$t.eq(a, b);
   return false;
 }
@@ -219,7 +221,7 @@ export function contains(vm, item, box) {
   if (box instanceof PyDict || box instanceof PySet) return box.has(item);
   if (box instanceof PyRange) { if (!isNum(item)) return false; const k = (num(item) - box.a) / box.c; return Number.isInteger(k) && k >= 0 && k < box.n; }
   if (box instanceof PyBytes) return isInt(item) && box.b.includes(Number(item));
-  if (box instanceof PyInst) { const m = box.cls.find('__contains__'); if (m) return truth(vm, vm.callSync(m, [box, item])); }
+  if (box instanceof PyInst) { const m = box.cls.find('__contains__'); if (m) return truth(vm, vm.callSync(m, [box, item])); if (pyNat(box)) return contains(vm, item, box.nat); }
   if (isNum(box) || box === null) throw perr('TypeError', `unsupported types for : '${typeName(box)}', '${typeName(item)}'`, `Справа от in должен быть список, строка или словарь, а там ${box === null ? 'None' : 'число'}.`);
   if (box instanceof PyView && box.k === 'keys') return box.d.has(item);
   const it = getIter(vm, box); for (let v; (v = it.next()) !== undefined;) if (eq(vm, v, item)) return true; return false;
@@ -247,6 +249,7 @@ export function getIter(vm, v) {
     const m = v.cls.find('__iter__'); if (m) { const it = vm.callSync(m, [v]); return it === v ? instIter(vm, v) : getIter(vm, it); }
     if (v.cls.find('__next__')) return instIter(vm, v);
     const g = v.cls.find('__getitem__'); if (g) { let i = 0; return new PyIter(() => { try { return vm.callSync(g, [v, i++]); } catch (e) { if (e instanceof PyErr && e.exc.cls.isSub(EXC.IndexError)) return undefined; throw e; } }); }
+    if (pyNat(v)) return getIter(vm, v.nat);
   }
   if (v && v.$t && v.$t.iter) return v.$t.iter(vm, v);
   throw perr('TypeError', `'${typeName(v)}' object isn't iterable`, isInt(v) ? 'Чтобы повторить что-то n раз, пиши: for i in range(n):' : v === null ? 'Значение None нельзя перебрать в цикле.' : '');
@@ -287,6 +290,7 @@ export function str(vm, v, r = false) {
   if (v instanceof PyInst) {
     let m = (!r && v.cls.find('__str__')) || v.cls.find('__repr__') || (r ? null : null); if (m) return str(vm, vm.callSync(m, [v]));
     if (isExcInst(v)) { const a = v.args || []; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (FP.dbl && v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : v.cls.isSub(EXC.OSError) && ERRNO[a[0]] ? `[Errno ${a[0]}] ${ERRNO[a[0]]}` : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }
+    if (pyNat(v)) return r ? repr(vm, v.nat) : str(vm, v.nat);
     return `<${v.cls.name} object at 20001${(0x100 + oid(v) * 16).toString(16)}>`;
   }
   if (v.$t) return v.$t.str ? v.$t.str(v) : `<${v.$t.name}>`; return String(v);
