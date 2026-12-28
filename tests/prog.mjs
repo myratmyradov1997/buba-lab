@@ -1,0 +1,14 @@
+// Задачи на программирование: решения на Python и C++ проходят все тесты, пустые программы не проходят.
+import fs from 'fs'; import { execFileSync } from 'child_process'; import os from 'os'; import path from 'path';
+import { PROG, START } from '../src/content/prog.js'; import { judgeSync, runOnce, same, LIMIT } from '../src/vm/contest.js';
+const only = process.argv[2] === 'real' ? '' : process.argv[2], real = process.argv.includes('real'); let bad = 0, runs = 0, worst = 0; const dir = real && fs.mkdtempSync(path.join(os.tmpdir(), 'buba-')); const HDR = ['iostream', 'vector', 'string', 'map', 'set', 'queue', 'stack', 'deque', 'algorithm', 'numeric', 'functional', 'iomanip', 'cmath', 'climits', 'cstdio'].map(h => `#include <${h}>`).join('\n');
+for (const p of PROG) {
+  if (only && p.id !== only) continue; const T = p.tests(); if (T.length < 4) { bad++; console.log(p.id, 'мало тестов'); }
+  for (const lg of ['py', 'cpp']) { for (const [i, x] of judgeSync(p, lg, p.sol[lg]).entries()) { runs++; const share = x.r.t / LIMIT[lg]; worst = Math.max(worst, share); if (x.v !== 'OK' || x.r.big || share > 0.5) { bad++; console.log(p.id, lg, 'тест', i + 1, x.v, x.r.line || '', x.r.msg || '', `время ${(share * 100).toFixed(0)} %`, JSON.stringify(x.t.out).slice(0, 80), JSON.stringify(x.r.out).slice(0, 80)); } }
+    if (judgeSync(p, lg, START[lg] || 'pass\n').some(x => x.v === 'OK')) { bad++; console.log(p.id, lg, 'пустая программа проходит тест'); } }
+  if (real) { const f = path.join(dir, p.id); fs.writeFileSync(f + '.py', p.sol.py); fs.writeFileSync(f + '.cpp', p.sol.cpp.replace('#include <bits/stdc++.h>', HDR)); execFileSync('clang++', ['-std=c++17', '-O1', '-w', '-o', f, f + '.cpp']); T.forEach((t, i) => { for (const [n, c, a] of [['CPython', 'python3', [f + '.py']], ['clang', f, []]]) { runs++; const o = execFileSync(c, a, { input: t.in, encoding: 'utf8', maxBuffer: 1e8 }); if (!same(o, t.out, p.eps)) { bad++; console.log(p.id, n, 'тест', i + 1, 'не совпало'); } } }); }
+}
+if (dir) fs.rmSync(dir, { recursive: true });
+if (!only) for (const f of fs.readdirSync(new URL('./lang/cpp/', import.meta.url)).filter(f => f.endsWith('.cpp'))) { const b = new URL('./lang/cpp/' + f.slice(0, -4), import.meta.url).pathname; runs++; const r = runOnce('cpp', fs.readFileSync(b + '.cpp', 'utf8'), fs.readFileSync(b + '.in', 'utf8')); if (r.out !== fs.readFileSync(b + '.txt', 'utf8')) { bad++; console.log(f, 'вывод отличается от clang', r.st, r.line, r.msg); } }
+if (!only) for (const x of JSON.parse(fs.readFileSync(new URL('./lang/snips.json', import.meta.url), 'utf8'))) { runs++; const r = runOnce(x.l, x.src, x.in); if (r.out !== x.out) { bad++; console.log(x.l, x.n, 'вывод отличается от настоящего', r.st, r.line, r.msg); } }
+console.log(`Задачи на программирование: ${PROG.length}, прогонов ${runs}, ошибок ${bad}, самый долгий тест занял ${(worst * 100).toFixed(0)} % лимита`); process.exit(bad ? 1 : 0);

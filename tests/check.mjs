@@ -1,0 +1,10 @@
+// Сверка с роботом: программа измеряет «чужого» робота, модель под его числа должна вести себя так же.
+import { checkProgram, parseCheck, badCheck, advice } from '../src/content/check.js'; import { Session } from '../src/vm/session.js'; import { getField } from '../src/content/runner.js'; import { makeConfig } from '../src/sim/robot.js';
+let bad = 0, n = 0; const say = process.argv.includes('-v');
+function measure(cfg, lang, seed) { const ses = new Session({ field: getField('patches'), cfg, scene: { start: { x: 200, y: 400, th: 0 }, batt: 12.2 }, seed, lang, files: { [lang === 'py' ? 'main.py' : 'main.ino']: checkProgram(cfg, lang) } }); ses.start(); const S = ses.sim, press = () => { S.press(1, true); ses.run(150); S.press(1, false); }; ses.run(300); press(); ses.run(1200); S.phys.setPose(750, 400, 0); press(); ses.run(1200); S.phys.setPose(150, 700, 0); press(); ses.run(9000); return { u: parseCheck(ses.text), text: ses.text, err: ses.vm.error }; }
+const near = (a, b) => ['w', 'b', 'v', 's'].every(k => a[k].every((x, i) => Math.abs(x - b[k][i]) <= { w: 250, b: 900, v: Math.max(8, b[k][i] * 0.03), s: 1.01 }[k]));
+for (const preset of ['practicum', 'examples']) for (const lang of ['py', 'cpp']) for (let seed = 1; seed <= 4; seed++) {
+  const cfg = makeConfig(preset), a = measure(cfg, lang, seed); n++; if (!a.u || badCheck(a.u)) { bad++; console.log('нет данных', preset, lang, seed, a.err && a.err.message, a.text.slice(-200), a.u && badCheck(a.u)); continue; }
+  const T = seed < 3 ? a.u : { w: [2500 + seed * 700, 6000], b: [30000 + seed * 3000, 52000], v: [360 - seed * 20, 300 + seed * 15], s: [14 + seed, 12] }, c = measure({ ...cfg, unit: T }, lang, seed + 20); n++; if (say) console.log(preset, lang, seed, JSON.stringify(T), JSON.stringify(c.u), advice(T).length); if (!c.u || !near(c.u, T)) { bad++; console.log('не совпало', preset, lang, seed, JSON.stringify(T), JSON.stringify(c.u)); }
+}
+console.log(`сверка с роботом: ${n} измерений, ошибок: ${bad}`); process.exit(bad ? 1 : 0);

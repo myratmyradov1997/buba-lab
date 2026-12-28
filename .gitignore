@@ -1,0 +1,6 @@
+node_modules/
+tmp/
+output/
+tests/official/
+tests/chip/paths.json
+.DS_Store
