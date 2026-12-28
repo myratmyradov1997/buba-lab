@@ -98,7 +98,7 @@ export class Bench {
   }
   stop(silent) { if (!this.running) return; this.halt(); if (!silent) this.print('Программа остановлена\n', 'sys'); this.judge = null; this.state(); if (this.o.onStop) this.o.onStop(); }
   // файлы, которые программа записала на Pico, появляются вкладками
-  keepFiles() { if (!this.o.lab || this.lang !== 'py') return; const F = this.ses.vm.files; let ch = false; for (const [n, t] of F) if (n !== FILE.py && this.files[n] !== t) { this.files[n] = t; ch = true; if (n === this.cur) this.ed.set(t, 'py', this.locked); } if (ch) { db.set(this.key_(), { ...this.files }); this.drawFiles(); } }
+  keepFiles() { if (!this.o.lab || this.lang !== 'py') return; if (this.ses.vm.closeFiles) this.ses.vm.closeFiles(); const F = this.ses.vm.files; let ch = false; for (const [n, t] of F) if (n !== FILE.py && this.files[n] !== t) { this.files[n] = t; ch = true; if (n === this.cur) this.ed.set(t, 'py', this.locked); } if (ch) { db.set(this.key_(), { ...this.files }); this.drawFiles(); } }
   halt() { this.keepFiles(); const s = this.ses; s.vm.halted = true; s.vm.f = null; s.vm.flags = 0; s.sim.stopPins(); this.running = false; this.paused = false; this.ed.current(0); }
   togglePause() { if (!this.running) return; if (this.paused) { this.cont('run'); } else this.ses.vm.pause(); this.state(); }
   cont(k) { this.ed.current(0); this.paused = false; this.ses.vm.resume(k); this.state(); }

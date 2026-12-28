@@ -26,6 +26,12 @@ except BaseException as e:
 _led(0)
 `;
 const FN = { I2C: 3, PWM: 4, SIO: 5 };
+// Запись во флеш: подпрограммы загрузочного ПЗУ заменены короткими заглушками, которые передают свои аргументы сюда
+function flashRom(m) {
+  const rom = new DataView(m.bootrom.buffer), IO = 0x400f0000, arg = []; const h = a => rom.getUint16(a, true), put = (a, v) => rom.setUint16(a, v, true);
+  m.peripherals[(IO >>> 14) << 2] = { readUint32: () => 0, writeUint32(a, v) { arg[a >> 2] = v >>> 0; if (a === 12) m.flash.fill(0xff, arg[0], arg[0] + arg[1]); if (a === 16) for (let i = 0; i < arg[2]; i++) m.flash[arg[0] + i] &= m.readUint8(arg[1] + i); }, writeUint32Atomic(a, v) { this.writeUint32(a, v); } };
+  for (let t = h(0x14); h(t); t += 4) { const c = String.fromCharCode(h(t) & 255, h(t) >> 8), f = h(t + 2) & ~1; if (['IF', 'EX', 'FC', 'CX'].includes(c)) put(f, 0x4770); if (c !== 'RE' && c !== 'RP') continue; const o = f & 2 ? 1 : 0, q = c === 'RE' ? 3 : 4; if (o) put(f, 0x46c0); [0x4b02 + 0, 0x6018, 0x6059, 0x609a, 0x6018 | q << 6, 0x4770].forEach((x, i) => put(f + 2 * (o + i), x)); rom.setUint32(f + 2 * o + 12, IO, true); }
+}
 export class ChipSession {
   constructor({ field, cfg, scene, seed, lang, src, image, ssd }) {
     this.lang = lang; this.src = src; this.image = image; this.ssd = ssd; this.text = ''; this.lines = []; this.sim = new (cfg.arm ? ArmSim : Sim)({ field, cfg, scene, seed }); this.scene = scene; const me = this;
@@ -35,7 +41,7 @@ export class ChipSession {
   print(s, k = 'out') { if (k === 'out' && this.lang === 'py' && this.vm.halted) { this.tail = (this.tail || '') + s; s = ''; for (let i; (i = this.tail.indexOf('\n')) >= 0 && !this.repl;) { const l = this.tail.slice(0, i + 1); this.tail = this.tail.slice(i + 1); if (l.startsWith('MicroPython v')) this.repl = true; else s += l; } if (!s) return; } if (k === 'out') this.text += s; this.lines.push([k, s]); } // приглашение MicroPython после конца программы к выводу не относится
   send(s) { for (const b of Buffer.from(s)) this.cdc.sendSerialByte(b); }
   async start() {
-    const clock = this.clock = new SimulationClock(), m = this.m = new RP2040(clock); m.logger = { debug() {}, info() {}, warn() {}, error() {} }; m.loadBootrom(bootrom);
+    const clock = this.clock = new SimulationClock(), m = this.m = new RP2040(clock); m.logger = { debug() {}, info() {}, warn() {}, error() {} }; m.loadBootrom(bootrom); flashRom(m);
     if (this.lang === 'py') { uf2(UPY, m.flash); await writeFs({ 'main.py': BOOT, 'user.py': this.src, ...(this.ssd ? { 'ssd1306.py': this.ssd } : {}) }, m.flash); } else uf2(this.image, m.flash);
     this.wire(); const dec = new TextDecoder(); this.cdc = new USBCDC(m.usbCtrl); let up = false; this.cdc.onDeviceConnected = () => { up = true; }; this.cdc.onSerialData = b => { if (this.began) this.print(dec.decode(b, { stream: true }).replace(/\r\n/g, '\n')); };
     m.core.PC = 0x10000000; this.t0 = 0; this.began = false; let sent = false; for (let n = 0; n < 4000 && !this.began; n++) { this.exec(clock.nanos + 1e6, true); if (up && !sent && n % 50 === 49) { this.send('g'); sent = true; } }

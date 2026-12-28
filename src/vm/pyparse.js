@@ -58,7 +58,7 @@ export function tokenize(src, startLine = 1) {
       if (/^0[xXbBoO]/.test(s)) push('INT', s.length > 14 ? BigInt(s) : Number(s), col);
       else if (/[.eE]/.test(s)) push('FLOAT', FP.dbl ? parseFloat(s) : parse(s), col);
       else {
-        if (/^0\d/.test(s) && !/^0+$/.test(s) && FP.dbl) err('целое число не может начинаться с нуля', 'Для восьмеричных чисел пиши 0o17, для двоичных 0b101.');
+        if (/^0\d/.test(s) && !/^0+$/.test(s)) err('целое число не может начинаться с нуля', 'Для восьмеричных чисел пиши 0o17, для двоичных 0b101.');
         push('INT', s.length > 15 ? BigInt(s) : Number(s), col);
       }
       continue;
@@ -108,6 +108,7 @@ export function tokenize(src, startLine = 1) {
           else if (')]}'.includes(x)) { if (d === 0 && x === '}') break; d--; }
           else if (d === 0 && (x === ':' || (x === '!' && src[j + 1] !== '='))) break;
         }
+        if (!FP.dbl) { let e = 0, k = i + 1; while (k < n && (e || !(src[k] === ':' || src[k] === '}' || (src[k] === '!' && /^[rs][:}]/.test(src.slice(k + 1, k + 3)))))) { if (src[k] === '[' || src[k] === '{') e++; else if (src[k] === ']' || src[k] === '}') e--; k++; } if (k !== j) throw new PySyntaxError('такое выражение внутри f-строки плата не понимает', line, i - lineStart + 1, 'В скобках f-строки на Pico нельзя писать двоеточие, фигурные скобки и другие сложные выражения. Сначала сохрани значение в переменную, потом подставь её.'); }
         let expr = src.slice(i + 1, j), eq = null;
         if (!expr.trim()) throw new PySyntaxError('пустые скобки {} в f-строке', line, i - lineStart + 1);
         if (/[^=!<>]=\s*$/.test(expr)) { eq = expr; expr = expr.replace(/=\s*$/, ''); }
@@ -125,7 +126,7 @@ export function tokenize(src, startLine = 1) {
           if (spec.includes('{')) { const t2 = tokenize('f' + JSON.stringify(spec), line); specNode = new Parser(t2).atom(); }
           else specNode = { t: 'Const', v: spec, l: line };
         }
-        parts.push({ e: node, conv: conv || (eq && spec === null ? 'r' : null), spec: specNode });
+        parts.push({ e: node, conv: conv || (eq && spec === null && FP.dbl ? 'r' : null), spec: specNode });
         i = j + 1; continue;
       }
       if (f && ch === '}') { if (src[i + 1] !== '}') throw new PySyntaxError('одиночная } в f-строке', line, i - lineStart + 1, 'Чтобы напечатать фигурную скобку, удвой её: }}'); out += '}'; i += 2; continue; }
@@ -233,7 +234,7 @@ export class Parser {
     while (!this.is(end)) {
       if (this.eat('**')) { ps.push({ name: this.id(), kind: 'kw' }); if (end !== ':' && this.eat(':')) this.expr(); this.eat(','); break; }
       if (this.eat('*')) { if (this.is(',')) star = true; else { ps.push({ name: this.id(), kind: 'var' }); star = true; if (end !== ':' && this.eat(':')) this.expr(); } if (!this.eat(',')) break; continue; }
-      if (this.eat('/')) { if (!this.eat(',')) break; continue; }
+      if (this.is('/')) { if (!FP.dbl) this.err('знак / в списке параметров плата не понимает', 'Убери его: на Pico все параметры можно передавать и по имени, и по порядку.'); this.p++; if (!this.eat(',')) break; continue; }
       const p = { name: this.id('имя параметра'), kind: star ? 'kwonly' : 'pos', def: null };
       if (end !== ':' && this.eat(':')) this.expr();
       if (this.eat('=')) { p.def = this.expr(); seenDef = true; } else if (seenDef && !star) this.err('параметр без значения по умолчанию стоит после параметра со значением');
@@ -354,6 +355,7 @@ export class Parser {
     if (t.k === 'OP' && (t.v === '-' || t.v === '+' || t.v === '~')) { this.p++; const e = this.unary(); if (e.t === 'Const' && t.v === '-' && typeof e.v === 'number' && !e.neg) return { t: 'Const', v: -e.v, float: e.float, neg: true, l: t.l }; return { t: 'Un', op: t.v, e, l: t.l }; }
     return this.power();
   }
+  noSpread() { if (!FP.dbl) this.err('распаковку **d внутри словаря плата не понимает', 'Создай копию и дополни её: e = d.copy(); e.update(другой_словарь).'); }
   power() { const a = this.postfix(); if (this.is('**')) { const l = this.tok.l; this.p++; return { t: 'Bin', op: '**', a, b: this.unary(), l }; } return a; }
   postfix() {
     let e = this.atom();
@@ -434,7 +436,7 @@ export class Parser {
         }
         if (t.v === '{') {
           this.p++; if (this.eat('}')) return { t: 'Dict', keys: [], vals: [], l };
-          if (this.eat('**')) { const keys = [null], vals = [this.orExpr(1)]; return this.dictRest(keys, vals, l); }
+          if (this.is('**')) { this.noSpread(); this.p++; const keys = [null], vals = [this.orExpr(1)]; return this.dictRest(keys, vals, l); }
           const first = this.expr();
           if (this.eat(':')) {
             const v = this.expr();
@@ -451,7 +453,7 @@ export class Parser {
     this.err(`неожиданно встретилось ${this.show()}`);
   }
   dictRest(keys, vals, l) {
-    while (this.eat(',')) { if (this.is('}')) break; if (this.eat('**')) { keys.push(null); vals.push(this.orExpr(1)); continue; } keys.push(this.expr()); this.need(':', 'в словаре после ключа нужно двоеточие'); vals.push(this.expr()); }
+    while (this.eat(',')) { if (this.is('}')) break; if (this.is('**')) { this.noSpread(); this.p++; keys.push(null); vals.push(this.orExpr(1)); continue; } keys.push(this.expr()); this.need(':', 'в словаре после ключа нужно двоеточие'); vals.push(this.expr()); }
     this.need('}', 'не закрыта фигурная скобка'); return { t: 'Dict', keys, vals, l };
   }
 }
