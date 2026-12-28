@@ -45,4 +45,45 @@ void loop() { delay(100); Serial.print(get_core_num()); Serial.print(' '); Seria
 void setup1() { k = get_core_num(); }
 void loop1() { n++; delay(10); }`, 320); eq('setup1 и loop1', r.out.replace(/\r/g, ''), '0 10 1\n0 20 1\n0 30 1');
 r = await run('py', "from machine import WDT\nfrom time import sleep_ms\nw = WDT(timeout=100)\nfor i in range(5): sleep_ms(60); w.feed()\nprint('жив')\nwhile True: pass", 1000); eq('сторожевой таймер', [r.out, r.halted, /Сторожевой таймер/.test(r.all), r.sim.t >= 399e3 && r.sim.t <= 421e3], ['жив', true, true, true]);
+// отладка: точка останова в потоке, шаги по тому же ядру, переменные этого ядра
+const dbg = async (lang, src, line, kinds) => { const file = lang === 'py' ? 'main.py' : 'main.ino', s = new Session({ field: getField('white'), cfg: makeConfig(), scene: { start: { x: 600, y: 400, th: 0 } }, seed: 1, lang, files: { [file]: src } }); await s.start(); const vm = s.vm, log = []; vm.onPause = (f, l) => log.push(l); vm.setBreaks(file, new Set([line])); const go = () => { for (let i = 0; i < 200 && !(vm.flags & 8) && !vm.halted; i++) s.run(5); }; go(); const v = vm.vars().filter(x => x.n === 'k').map(x => x.v).join(); for (const k of kinds) { if (k === 'clear') { vm.setBreaks(file, new Set()); continue; } vm.resume(k); go(); } vm.resume('run'); s.run(50); return [log, v, !!vm.error]; };
+eq('отладка потока', await dbg('py', `import _thread, time
+def w():
+    k = 7
+    time.sleep_ms(3)
+    k += 1
+    k += 1
+    k += 1
+    while True: time.sleep_ms(9)
+_thread.start_new_thread(w, ())
+while True:
+    time.sleep_us(100)
+`, 5, ['over', 'over']), [[5, 6, 7], '7', false]);
+eq('отладка главного ядра при потоке', await dbg('py', `import _thread, time
+def w():
+    while True:
+        time.sleep_us(30)
+_thread.start_new_thread(w, ())
+k = 1
+k = 2
+k = 3
+while True: pass
+`, 6, ['over', 'into']), [[6, 7, 8], '', false]);
+eq('поток кончился во время шага', await dbg('py', `import _thread, time
+def w():
+    time.sleep_ms(1)
+    k = 5
+_thread.start_new_thread(w, ())
+n = 0
+while True:
+    time.sleep_ms(1)
+`, 4, ['clear', 'over']).then(x => [x[0].length, x[0][0], x[2]]), [2, 4, false]);
+eq('отладка loop1', await dbg('cpp', `void setup() {}
+void loop() { delay(1); }
+void loop1() {
+  int k = 3;
+  k++;
+  k++;
+  delay(5);
+}`, 5, ['over', 'clear']), [[5, 6], '3', false]);
 console.log(`второе ядро: ошибок ${bad}`); process.exit(bad ? 1 : 0);

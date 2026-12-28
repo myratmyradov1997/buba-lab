@@ -35,7 +35,7 @@ export class VM {
   }
   // ---------- запуск
   start(mainName = 'main.py') {
-    this.core1 = null; this.onCore1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.modules.clear(); this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0;
+    this.core1 = null; this.onCore1 = false; this.stop1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.modules.clear(); this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0;
     const src = this.files.get(mainName); let code;
     try { code = compilePython(src, mainName); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; this.fail({ type: 'SyntaxError', msg: e.message, line: e.line, col: e.col, file: mainName, hint: e.hint }); return false; }
     const g = new Map([['__name__', '__main__']]); this.main = new PyModule('__main__', g); this.modules.set('__main__', this.main); this.f = new Frame(code, g, null); return true;
@@ -49,14 +49,16 @@ export class VM {
   }
   interrupt() { if (!this.halted) this.flags |= FL.INT; }
   pause() { if (!this.halted) { this.step = { kind: 'into' }; this.dbg = true; } }
+  // остановка бывает на любом из двух ядер (stop1 — на втором), шаги идут по тому же ядру
+  get top() { return this.stop1 && this.core1 ? this.core1.f : this.f; }
   resume(kind) { // 'run' | 'into' | 'over' | 'out'
-    let d = 0; for (let f = this.f; f; f = f.prev) d++; this.step = kind === 'run' ? null : { kind, depth: d, line: this.f && this.f.line, f: this.f }; this.dbg = !!this.step || this.breaks.size > 0; this.flags &= ~FL.PAUSE;
+    const t = this.top; let d = 0; for (let f = t; f; f = f.prev) d++; this.step = kind === 'run' ? null : { kind, depth: d, line: t && t.line, f: t, one: !!(this.stop1 && this.core1) }; this.stop1 = false; this.dbg = !!this.step || this.breaks.size > 0; this.flags &= ~FL.PAUSE;
   }
   setBreaks(file, lines) { if (lines.size) this.breaks.set(file, lines); else this.breaks.delete(file); this.dbg = !!this.step || this.breaks.size > 0; }
   onLine(f, line) {
-    if (this.syncDepth || this.onCore1) return; let stop = false; const b = this.breaks.get(f.code.file); if (b && b.has(line)) stop = true; const s = this.step;
-    if (s && !stop) { if (f.irq || this.inIrq) return; if (s.kind === 'into') stop = true; else { let d = 0; for (let x = f; x; x = x.prev) d++; if (s.kind === 'over' && d <= s.depth) stop = true; if (s.kind === 'out' && d < s.depth) stop = true; } }
-    if (stop) { this.step = null; this.dbg = this.breaks.size > 0; this.flags |= FL.PAUSE; if (this.onPause) this.onPause(f, line); }
+    if (this.syncDepth) return; let stop = false; const b = this.breaks.get(f.code.file); if (b && b.has(line)) stop = true; const s = this.step;
+    if (s && !stop) { if (s.one !== undefined && s.one !== this.onCore1) return; if (f.irq || this.inIrq) return; if (s.kind === 'into') stop = true; else { let d = 0; for (let x = f; x; x = x.prev) d++; if (s.kind === 'over' && d <= s.depth) stop = true; if (s.kind === 'out' && d < s.depth) stop = true; } }
+    if (stop) { this.step = null; this.dbg = this.breaks.size > 0; this.flags |= FL.PAUSE; if (this.onCore1) this.stop1 = true; else if (this.onPause) this.onPause(f, line); }
   }
   // ---------- ожидание
   sleepUs(us) { if (us <= 0) return null; this.wait = { until: this.t + us, poll: null, result: null }; this.flags |= FL.WAIT; return BLOCK; }
@@ -235,6 +237,8 @@ export class VM {
     while (this.t < tEnd && !this.halted && !(this.flags & FL.PAUSE)) {
       const c = this.core1; if (!c) return this.slice(tEnd); let q = this.t + 20; if (this.flags === FL.WAIT && c.flags === FL.WAIT) q = Math.max(q, Math.min(this.wait.until, c.wait.until, this.sim.nextT)); q = Math.min(q, tEnd);
       this.slice(q); if (this.halted) return; this.swap1(); try { if (this.t < q) this.slice(q); } finally { this.swap1(); }
+      if (c.flags & FL.PAUSE) { c.flags &= ~FL.PAUSE; this.flags |= FL.PAUSE; if (this.onPause) this.onPause(c.f, c.f.line); return; }
+      if (this.dead1 && this.step && this.step.one) this.step = { kind: 'into' };
       if (this.dead1) { this.core1 = null; this.dead1 = false; if (this.idle && !(this.sim.hasCallbacks && this.sim.hasCallbacks())) { this.halted = true; if (!this.exitReason) this.exitReason = 'done'; } }
     }
   }
@@ -342,7 +346,7 @@ export class VM {
   }
   uninit(f, a) { const n = f.code.slots[a]; this.sim.notice('uninit' + n + f.code.name, `Переменная ${n} используется раньше, чем получила значение (строка ${this.curLine}). В ней мусор из памяти.`); return f.loc[a] = 536879104; }
   startCpp(prog) {
-    this.core1 = null; this.onCore1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0; this.lang = 'cpp'; this.cost = 0.1; this.cprog = prog; this.cg = new Array(prog.G.length).fill(null); this.cio = prog.newIo(); this.f = new Frame(prog.initCode, null, null); return true;
+    this.core1 = null; this.onCore1 = false; this.stop1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0; this.lang = 'cpp'; this.cost = 0.1; this.cprog = prog; this.cg = new Array(prog.G.length).fill(null); this.cio = prog.newIo(); this.f = new Frame(prog.initCode, null, null); return true;
   }
   pushC(fn, args) { const f = new Frame(fn.code, null, this.f); for (let i = 0; i < args.length; i++) f.loc[i] = args[i]; if (fn.caps) for (const [s, r] of fn.caps) f.loc[s] = r; if (f.d > (this.contest ? 60000 : 400)) throw perr('RuntimeError', 'переполнение стека', 'Функция бесконечно вызывает саму себя.'); this.f = f; }
   ret(f, v) {
@@ -361,7 +365,7 @@ export class VM {
     return perr('NameError', `name '${n}' isn't defined`, h);
   }
   vars() { // для окна отладки
-    const f = this.f; if (!f) return []; const out = []; const push = (n, v, k) => { if (v === undefined || n.startsWith('.') || n.startsWith('__')) return; if (v instanceof Cell) v = v.v; if (v === undefined || v instanceof PyFunc || v instanceof PyNative || v instanceof PyModule || v instanceof PyClass || v instanceof PyType || v instanceof NType) return; let s; try { s = v && v.$t ? O.str(this, v) : v instanceof PyInst ? `<${v.cls.name}>` : O.repr(this, v); } catch { s = '?'; } out.push({ n, v: s.length > 160 ? s.slice(0, 160) + '…' : s, k, t: O.typeName(v) }); };
+    const f = this.top; if (!f) return []; const out = []; const push = (n, v, k) => { if (v === undefined || n.startsWith('.') || n.startsWith('__')) return; if (v instanceof Cell) v = v.v; if (v === undefined || v instanceof PyFunc || v instanceof PyNative || v instanceof PyModule || v instanceof PyClass || v instanceof PyType || v instanceof NType) return; let s; try { s = v && v.$t ? O.str(this, v) : v instanceof PyInst ? `<${v.cls.name}>` : O.repr(this, v); } catch { s = '?'; } out.push({ n, v: s.length > 160 ? s.slice(0, 160) + '…' : s, k, t: O.typeName(v) }); };
     if (this.lang === 'cpp') return this.cVars ? this.cVars() : []; if (!f.code.isModule) f.code.slots.forEach((n, i) => push(n, f.loc[i], 'local')); for (const [n, v] of f.globals) push(n, v, 'global'); return out;
   }
 }

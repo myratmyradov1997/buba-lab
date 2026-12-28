@@ -17,7 +17,7 @@ export class Session {
     if (this.lang === 'py') return this.vm.start('main.py'); const vm = this.vm, src = vm.files.get('main.ino'); let p;
     try { p = compileCpp(src, 'main.ino'); } catch (e) { if (!(e instanceof CError)) throw e; vm.lang = 'cpp'; vm.halted = true; vm.exitReason = 'error'; vm.error = { type: 'SyntaxError', msg: e.message, line: e.line, file: 'main.ino', hint: e.hint }; this.print(`Ошибка компиляции, строка ${e.line}: ${e.message}\n`, 'err'); if (e.hint) this.print('Подсказка: ' + e.hint + '\n', 'hint'); return false; }
     for (const w of p.warn) this.print(`Предупреждение, строка ${w.l}: ${w.m}\n`, 'warn'); p.newIo = LIB.newIo; vm.startCpp(p);
-    vm.cVars = () => { const f = vm.f, out = []; if (f && f.code.types) f.code.slots.forEach((n, i) => { if (!n.startsWith('.') && f.loc[i] !== undefined && n !== 'this') out.push({ n, v: fmtC(f.loc[i], f.code.types[i]), k: 'local', t: f.code.types[i].n || '' }); }); p.gInfo.forEach((g, i) => { if (!g.cst && g.t.k !== 'obj') out.push({ n: g.n, v: fmtC(vm.cg[i], g.t), k: 'global', t: g.t.n || '' }); }); return out; }; return true;
+    vm.cVars = () => { const f = vm.top, out = []; if (f && f.code.types) f.code.slots.forEach((n, i) => { if (!n.startsWith('.') && f.loc[i] !== undefined && n !== 'this') out.push({ n, v: fmtC(f.loc[i], f.code.types[i]), k: 'local', t: f.code.types[i].n || '' }); }); p.gInfo.forEach((g, i) => { if (!g.cst && g.t.k !== 'obj') out.push({ n: g.n, v: fmtC(vm.cg[i], g.t), k: 'global', t: g.t.n || '' }); }); return out; }; return true;
   }
   // прогнать ms миллисекунд модельного времени
   run(ms) { const end = this.vm.t + ms * 1000; this.advance(end); }
