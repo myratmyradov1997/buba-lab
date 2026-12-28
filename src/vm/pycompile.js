@@ -203,7 +203,7 @@ export class Compiler {
       case 'Walrus': this.expr(e.value); this.emit(OP.DUP); this.store(e.name); break;
       case 'Attr': this.expr(e.e); this.line = e.l; this.emit(OP.ATTR, e.name); break; case 'Index': this.expr(e.e); this.sub(e.ix); this.emit(OP.INDEX); break;
       case 'Tuple': this.items(e.items, OP.TUPLE); break; case 'List': this.items(e.items, OP.LIST); break; case 'Set': this.items(e.items, OP.SET); break;
-      case 'Dict': this.emit(OP.DICT, 0); e.keys.forEach((k, i) => { if (k === null) { this.expr(e.vals[i]); this.emit(OP.DUPD); } else { this.expr(k); this.expr(e.vals[i]); this.emit(OP.DSET); } }); break;
+      case 'Dict': this.emit(OP.DICT, e.keys.length); e.keys.forEach((k, i) => { if (k === null) { this.expr(e.vals[i]); this.emit(OP.DUPD); } else { this.expr(k); this.expr(e.vals[i]); this.emit(OP.DSET); } }); break;
       case 'ListComp': case 'SetComp': case 'DictComp': case 'GenExp': this.comp(e); break; case 'Lambda': this.fn(e, '<lambda>', e.params, e.body, true); break;
       case 'FStr': for (const p of e.parts) { if (typeof p === 'string') this.emit(OP.CONST, p); else { this.expr(p.e); p.spec ? this.expr(p.spec) : this.emit(OP.CONST, ''); this.emit(OP.FMT, p.conv); } } this.emit(OP.JOIN, e.parts.length); break;
       case 'Call': this.call(e); break; case 'Yield': if (this.s.kind !== 'fn') this.err('yield стоит вне функции'); e.e ? this.expr(e.e) : this.emit(OP.CONST, null); this.emit(OP.YIELD); break;

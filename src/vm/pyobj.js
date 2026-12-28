@@ -47,8 +47,8 @@ export const isExcInst = e => e instanceof PyInst && e.cls.mro.includes(EXC.Base
 export function typeName(v) {
   if (v === null || v === undefined) return 'NoneType';
   switch (typeof v) { case 'number': case 'bigint': return 'int'; case 'boolean': return 'bool'; case 'string': return 'str'; }
-  if (v instanceof PyFloat) return 'float'; if (v instanceof PyList) return 'list'; if (v instanceof PyTuple) return 'tuple'; if (v instanceof PyDict) return 'dict';
-  if (v instanceof PySet) return 'set'; if (v instanceof PyBytes) return v.view ? 'memoryview' : v.mut ? 'bytearray' : 'bytes'; if (v instanceof PyArray) return 'array'; if (v instanceof PyRange) return 'range';
+  if (v instanceof PyFloat) return 'float'; if (v instanceof PyList) return 'list'; if (v instanceof PyTuple) return 'tuple'; if (v instanceof PyDict) return v.ord ? 'OrderedDict' : 'dict';
+  if (v instanceof PySet) return v.fz ? 'frozenset' : 'set'; if (v instanceof PyView) return 'dict_view'; if (v instanceof PyBytes) return v.view ? 'memoryview' : v.mut ? 'bytearray' : 'bytes'; if (v instanceof PyArray) return 'array'; if (v instanceof PyRange) return 'range';
   if (v instanceof PyFunc || v instanceof PyNative) return 'function'; if (v instanceof PyBound) return 'bound_method'; if (v instanceof PyClass || v instanceof PyType || v instanceof NType) return 'type';
   if (v instanceof PyInst) return v.cls.name; if (v instanceof PyModule) return 'module'; if (v instanceof PyGen) return 'generator'; if (v instanceof PySlice) return 'slice'; if (v.$t) return v.$t.name; return 'object';
 }
@@ -57,7 +57,7 @@ export const isInt = v => typeof v === 'number' || typeof v === 'boolean' || typ
 export const norm = b => (b >= -9007199254740991n && b <= 9007199254740991n) ? Number(b) : b;
 export function num(v, what) { // к JS number
   if (typeof v === 'number') return v; if (v instanceof PyFloat) return v.v; if (typeof v === 'boolean') return v ? 1 : 0; if (typeof v === 'bigint') return Number(v);
-  throw perr('TypeError', what ? `${what}: нужно число, а получено ${typeName(v)}` : `can't convert ${typeName(v)} to float`, v === null ? 'Значение None: возможно, функция ничего не вернула или измерение не удалось.' : typeof v === 'string' ? 'Это строка. Преврати её в число через int() или float().' : '');
+  throw perr('TypeError', `can't convert ${typeName(v)} to float`, (what ? what + ': ' : '') + (v === null ? 'Значение None: возможно, функция ничего не вернула или измерение не удалось.' : typeof v === 'string' ? 'Это строка. Преврати её в число через int() или float().' : 'Нужно число.'));
 }
 export function int(v, what) {
   if (typeof v === 'number') return v; if (typeof v === 'boolean') return v ? 1 : 0; if (typeof v === 'bigint') return Number(v);
@@ -74,21 +74,47 @@ export function hkey(v) {
   return v;
 }
 let oidN = 0; const oids = new WeakMap(); export const oid = o => { let i = oids.get(o); if (!i) oids.set(o, i = ++oidN); return i; };
+// Порядок элементов на плате задаёт хеш-таблица (py/map.c), а не порядок добавления. В задачах на тестах (FP.dbl) порядок как в обычном Python.
+const ALLOC = [0, 2, 4, 6, 8, 10, 12, 17, 23, 29, 37, 47, 59, 73, 97, 127, 167, 223, 293, 389, 521, 691, 919, 1223, 1627, 2161, 3229, 4831, 7243, 10861, 16273, 24407, 36607, 54907], DEL = [null, 0], HS = new Map(), ENC = new TextEncoder();
+const bhash = b => { let h = 5381; for (const c of b) h = (h * 33 ^ c) & 0xff; return h & 0xff || 1; }, small = x => (x << 1) >> 1;
+function fhash(v) { const f = new Float32Array([v]), i = new Uint32Array(f.buffer)[0], e = (i >>> 23 & 255) - 127, m = i & 0x7fffff | 0x800000; let r = e < 0 ? i & 0x7fffffff : e <= 23 ? (m >>> (23 - e)) ^ (m & ((1 << (23 - e)) - 1)) : e < 31 ? m << (e - 23) : m; if (i >>> 31) r = -r; return small(r | 0); }
+export function phash(k) {
+  switch (typeof k) { case 'string': { let h = HS.get(k); if (h === undefined) { h = bhash(ENC.encode(k)); if (HS.size < 4000) HS.set(k, h); } return h; } case 'boolean': return +k; case 'number': case 'bigint': return Number(BigInt.asIntN(31, BigInt(k))); }
+  if (k === null) return 6; if (k instanceof PyFloat) return fhash(k.v); if (k instanceof PyBytes) return bhash(k.b); if (k instanceof PyTuple) return small(k.a.reduce((s, x) => s + phash(x) | 0, 0x10037a10)); return 0x20010000 + oid(k) * 16;
+}
+class HMap extends Map {
+  constructor(n = 0, ord = FP.dbl) { super(); this.s = ord ? null : new Array(n); this.q = ord ? null : new Map(); }
+  put(h, v, k) { const old = super.has(h); super.set(h, v); if (!old && this.s) this.place([h, phash(k) >>> 0]); }
+  place(e) { let s = this.s.length ? this.s : this.grow(), p = e[1] % s.length, p0 = p, av = -1; for (;;) { const c = s[p]; if (c === undefined) { if (av < 0) av = p; break; } if (c === DEL && av < 0) av = p; p = (p + 1) % s.length; if (p === p0) { if (av >= 0) break; s = this.grow(); p = p0 = e[1] % s.length; } } s[av] = e; this.q.set(e[0], av); }
+  grow() { const o = this.s, x = o.length + 1; this.s = new Array(ALLOC.find(n => n >= x) || x + (x >> 1) | 1); for (const e of o) if (e && e !== DEL) this.place(e); return this.s; }
+  delete(h, mark) { if (!super.delete(h)) return false; if (this.s) { const p = this.q.get(h); this.q.delete(h); this.s[p] = !mark && this.s[(p + 1) % this.s.length] === undefined ? undefined : DEL; } return true; }
+  clear() { super.clear(); if (this.s) { this.s = []; this.q.clear(); } }
+  * walk() { for (let i = 0; i < this.s.length; i++) { const e = this.s[i]; if (e && e !== DEL) yield e[0]; } }
+  * vals() { for (const h of this.walk()) yield super.get(h); }
+  keys() { return this.s ? this.walk() : super.keys(); } values() { return this.s ? this.vals() : super.values(); }
+  clone(f = x => x) { const r = new HMap(0, !this.s); for (const [h, v] of Map.prototype.entries.call(this)) Map.prototype.set.call(r, h, f(v)); if (this.s) { r.s = this.s.slice(); r.q = new Map(this.q); } return r; }
+}
+export class PyView { constructor(d, k) { this.d = d; this.k = k; } } // dict.items(), keys(), values()
+const VIEW = { items: e => new PyTuple([e[0], e[1]]), keys: e => e[0], values: e => e[1] };
 export class PyDict {
-  constructor() { this.m = new Map(); }
+  constructor(n, ord) { this.m = new HMap(n, FP.dbl || ord); this.ord = !!ord; }
   get(k) { const e = this.m.get(hkey(k)); return e ? e[1] : undefined; }
-  set(k, v) { const h = hkey(k), e = this.m.get(h); if (e) e[1] = v; else this.m.set(h, [k, v]); }
+  set(k, v) { const h = hkey(k), e = this.m.get(h); if (e) e[1] = v; else this.m.put(h, [k, v], k); }
   has(k) { return this.m.has(hkey(k)); } del(k) { return this.m.delete(hkey(k)); }
   get size() { return this.m.size; }
 }
-export class PySet { constructor(items = []) { this.m = new Map(); for (const i of items) this.add(i); } add(v) { this.m.set(hkey(v), v); } has(v) { return this.m.has(hkey(v)); } del(v) { return this.m.delete(hkey(v)); } get size() { return this.m.size; } }
+export class PySet { constructor(items = [], n = 0, fz = false) { this.m = new HMap(n); this.fz = fz; for (const i of items) this.add(i); } add(v) { const h = hkey(v); if (!this.m.has(h)) this.m.put(h, v, v); } copy() { const r = new PySet([], 0, this.fz); r.m = this.m.clone(); return r; } has(v) { return this.m.has(hkey(v)); } del(v) { return this.m.delete(hkey(v)); } get size() { return this.m.size; } }
 
+export const setOp = {
+  '|': (a, it) => { const r = a.copy(); for (const x of it) r.add(x); return r; }, '-': (a, it) => { const r = a.copy(); for (const x of it) r.del(x); return r; },
+  '&': (a, it) => { const r = new PySet([], 0, false); for (const x of it) if (a.has(x)) r.add(x); return r; }, '^': (a, it) => { const r = a.copy(); for (const x of it) if (!r.del(x)) r.add(x); return r; },
+};
 // ---- истинность и сравнение
 export function truth(vm, v) {
   if (v === true) return true; if (v === false || v === null || v === undefined) return false;
   switch (typeof v) { case 'number': return v !== 0; case 'string': return v !== ''; case 'bigint': return v !== 0n; }
   if (v instanceof PyFloat) return v.v !== 0; if (v instanceof PyList || v instanceof PyTuple || v instanceof PyArray) return v.a.length > 0;
-  if (v instanceof PyDict || v instanceof PySet) return v.size > 0; if (v instanceof PyBytes) return v.b.length > 0; if (v instanceof PyRange) return v.n > 0;
+  if (v instanceof PyDict || v instanceof PySet) return v.size > 0; if (v instanceof PyView) return v.d.size > 0; if (v instanceof PyBytes) return v.b.length > 0; if (v instanceof PyRange) return v.n > 0;
   if (v instanceof PyInst) { let m = v.cls.find('__bool__'); if (m) return truth(vm, vm.callSync(m, [v])); m = v.cls.find('__len__'); if (m) return truth(vm, vm.callSync(m, [v])); }
   return true;
 }
@@ -151,7 +177,7 @@ function seqOp(op, a, b) {
       if (typeof a === 'string') return a.repeat(n); const rep = x => { const r = []; for (let i = 0; i < n; i++) for (const y of x) r.push(y); return r; };
       if (a instanceof PyList) return new PyList(rep(a.a)); if (a instanceof PyTuple) return new PyTuple(rep(a.a)); if (a instanceof PyBytes) return new PyBytes(Uint8Array.from(rep([...a.b])), a.mut); }
   } else if (a instanceof PySet && b instanceof PySet) {
-    if (op === '&') return new PySet([...a.m.values()].filter(x => b.has(x))); if (op === '|') return new PySet([...a.m.values(), ...b.m.values()]); if (op === '-') return new PySet([...a.m.values()].filter(x => !b.has(x))); if (op === '^') return new PySet([...[...a.m.values()].filter(x => !b.has(x)), ...[...b.m.values()].filter(x => !a.has(x))]);
+    if (setOp[op]) return setOp[op](a, b.m.values());
   }
   return undefined;
 }
@@ -194,6 +220,8 @@ export function contains(vm, item, box) {
   if (box instanceof PyRange) { if (!isNum(item)) return false; const k = (num(item) - box.a) / box.c; return Number.isInteger(k) && k >= 0 && k < box.n; }
   if (box instanceof PyBytes) return isInt(item) && box.b.includes(Number(item));
   if (box instanceof PyInst) { const m = box.cls.find('__contains__'); if (m) return truth(vm, vm.callSync(m, [box, item])); }
+  if (isNum(box) || box === null) throw perr('TypeError', `unsupported types for : '${typeName(box)}', '${typeName(item)}'`, `Справа от in должен быть список, строка или словарь, а там ${box === null ? 'None' : 'число'}.`);
+  if (box instanceof PyView && box.k === 'keys') return box.d.has(item);
   const it = getIter(vm, box); for (let v; (v = it.next()) !== undefined;) if (eq(vm, v, item)) return true; return false;
 }
 export const CMPOPS = {
@@ -212,6 +240,7 @@ export function getIter(vm, v) {
   if (typeof v === 'string') { let i = 0; const cs = [...v]; return new PyIter(() => cs[i++]); }
   if (v instanceof PyDict) { const it = v.m.values(); return new PyIter(() => { const r = it.next(); return r.done ? undefined : r.value[0]; }); }
   if (v instanceof PySet) { const it = v.m.values(); return new PyIter(() => it.next().value); }
+  if (v instanceof PyView) { const it = v.d.m.values(), f = VIEW[v.k]; return new PyIter(() => { const r = it.next(); return r.done ? undefined : f(r.value); }); }
   if (v instanceof PyBytes) { let i = 0; return new PyIter(() => v.b[i++]); }
   if (v instanceof PyGen) return new PyIter(() => vm.genNext(v));
   if (v instanceof PyInst) {
@@ -247,8 +276,9 @@ export function str(vm, v, r = false) {
   if (v instanceof PyFloat) return fmtG(v.v);
   if (v instanceof PyList) return '[' + v.a.map(x => repr(vm, x)).join(', ') + ']';
   if (v instanceof PyTuple) return '(' + v.a.map(x => repr(vm, x)).join(', ') + (v.a.length === 1 ? ',)' : ')');
-  if (v instanceof PyDict) return '{' + [...v.m.values()].map(e => repr(vm, e[0]) + ': ' + repr(vm, e[1])).join(', ') + '}';
-  if (v instanceof PySet) return v.size ? '{' + [...v.m.values()].map(x => repr(vm, x)).join(', ') + '}' : 'set()';
+  if (v instanceof PyDict) { const s = '{' + [...v.m.values()].map(e => repr(vm, e[0]) + ': ' + repr(vm, e[1])).join(', ') + '}'; return v.ord ? `OrderedDict(${s})` : s; }
+  if (v instanceof PySet) { const s = v.size ? '{' + [...v.m.values()].map(x => repr(vm, x)).join(', ') + '}' : ''; return v.fz ? `frozenset(${s})` : s || 'set()'; }
+  if (v instanceof PyView) return `dict_${v.k}([${toArr(vm, v).map(x => repr(vm, x)).join(', ')}])`;
   if (v instanceof PyBytes) { const s = [...v.b].map(c => c === 92 ? '\\\\' : c === 39 ? "\\'" : c === 10 ? '\\n' : c === 13 ? '\\r' : c === 9 ? '\\t' : c >= 32 && c < 127 ? String.fromCharCode(c) : '\\x' + c.toString(16).padStart(2, '0')).join(''); return v.mut ? `bytearray(b'${s}')` : `b'${s}'`; }
   if (v instanceof PyArray) return `array('${v.code}'${v.a.length ? ', [' + v.a.map(x => v.isF ? fmtG(x) : x).join(', ') + ']' : ''})`;
   if (v instanceof PyRange) return `range(${v.a}, ${v.b}${v.c !== 1 ? ', ' + v.c : ''})`;
@@ -294,8 +324,9 @@ export function fmtSpec(vm, v, spec) {
 const toFixedR = (x, p) => x < 1e21 ? x.toFixed(Math.min(p, 60)) : String(BigInt(Math.round(x))) + (p ? '.' + '0'.repeat(p) : '');
 export function percentFmt(vm, f, args) {
   const a = args instanceof PyTuple ? args.a : [args]; let i = 0;
-  const out = f.replace(/%(?:\((\w+)\))?([-+ 0#]*)(\*|\d+)?(?:\.(\d+))?([diouxXeEfFgGcrsa%])/g, (m, key, flags, w, p, t) => {
-    if (t === '%') return '%'; let v;
+  const out = f.replace(/%(?:\((\w+)\))?([-+ 0#]*)(\*|\d+)?(?:\.(\d+))?([\s\S]?)/g, (m, key, flags, w, p, t, pos) => {
+    if (t === '%') return '%'; let v; if (!t) throw perr('ValueError', 'incomplete format', 'После знака % нет буквы формата. Сам знак процента пишется %%.');
+    if (!'diouxXeEfFgGcrsa'.includes(t)) throw perr('ValueError', `unsupported format character '${t}' (0x${t.codePointAt(0).toString(16)}) at index ${pos + m.length - 1}`, 'Бывают %d, %s, %f, %x. Сам знак процента пишется %%.');
     if (w === '*') w = String(int(a[i++]));
     if (key) v = args.get(key); else { if (i >= a.length) throw perr('TypeError', 'format string needs more arguments', 'В строке больше знаков %, чем значений после неё.'); v = a[i++]; }
     if (t === 'r' || t === 'a') { v = repr(vm, v); t = 's'; } if (t === 's') { v = str(vm, v); return fmtSpec(vm, v, (flags.includes('-') ? '<' : '>') + (w || '') + (p !== undefined ? '.' + p : '') + 's'); }
@@ -308,19 +339,19 @@ export function percentFmt(vm, f, args) {
   return out;
 }
 export function strFormat(vm, f, args, kw) {
-  let auto = 0;
+  let auto = 0, man = false; const mix = to => perr('ValueError', `can't switch from ${to ? 'manual field specification to automatic field numbering' : 'automatic field numbering to manual field specification'}`, 'В одной строке format нельзя смешивать {} и {0}.');
   const go = (s) => { let out = '', i = 0; while (i < s.length) { const c = s[i];
-    if (c === '{') { if (s[i + 1] === '{') { out += '{'; i += 2; continue; } let d = 1, j = i + 1; while (j < s.length && d) { if (s[j] === '{') d++; if (s[j] === '}') d--; j++; } if (d) throw perr('ValueError', "single '{' encountered in format string");
+    if (c === '{') { if (s[i + 1] === '{') { out += '{'; i += 2; continue; } let d = 1, j = i + 1; while (j < s.length && d) { if (s[j] === '{') d++; if (s[j] === '}') d--; j++; } if (d) throw perr('ValueError', FP.dbl ? "single '{' encountered in format string" : "unmatched '{' in format");
       const body = s.slice(i + 1, j - 1); const m = /^([^:!]*)(?:!([rs]))?(?::(.*))?$/s.exec(body); let [, name, conv, spec] = m; let v; const p = /^(\w*)(.*)$/.exec(name);
-      if (p[1] === '') v = args[auto++]; else if (/^\d+$/.test(p[1])) v = args[+p[1]]; else v = kw && kw.get(p[1]);
+      if (p[1] === '') { if (man) throw mix(1); v = args[auto++]; } else if (/^\d+$/.test(p[1])) { if (auto) throw mix(0); man = true; v = args[+p[1]]; } else v = kw ? kw.get(p[1]) : undefined;
       if (v === undefined) throw perr(/^\d*$/.test(p[1]) ? 'IndexError' : 'KeyError', /^\d*$/.test(p[1]) ? 'tuple index out of range' : p[1], 'В строке .format() больше скобок {}, чем аргументов.');
       for (const q of p[2].matchAll(/\.(\w+)|\[([^\]]+)\]/g)) v = q[1] ? vm.getattr(v, q[1]) : vm.getitem(v, /^\d+$/.test(q[2]) ? +q[2] : q[2]);
       if (conv === 'r') v = repr(vm, v); out += fmtSpec(vm, v, spec ? go(spec) : ''); i = j; continue; }
-    if (c === '}') { i += s[i + 1] === '}' ? 2 : 1; out += '}'; continue; } out += c; i++; } return out; };
+    if (c === '}') { if (s[i + 1] !== '}') throw perr('ValueError', "single '}' encountered in format string", 'Сама фигурная скобка в format пишется дважды: }}.'); i += 2; out += '}'; continue; } out += c; i++; } return out; };
   return go(f);
 }
 // индексы
-export function seqIndex(i, n, kind) { const k = int(i, 'индекс'); const j = k < 0 ? k + n : k; if (j < 0 || j >= n) throw perr('IndexError', `${kind} index out of range`, n ? `В ${kind === 'str' ? 'строке' : 'списке'} ${n} эл., допустимые индексы от 0 до ${n - 1}, а запрошен ${k}.` : 'Список пустой.'); return j; }
+export function seqIndex(i, n, kind) { if (kind === 'str') kind = 'string'; if (!isInt(i)) throw perr('TypeError', `${kind} indices must be integers, not ${typeName(i)}`, i instanceof PyFloat ? 'Индекс должен быть целым: int(x) или деление //.' : 'Индекс должен быть целым числом.'); const k = int(i); const j = k < 0 ? k + n : k; if (j < 0 || j >= n) throw perr('IndexError', `${kind} index out of range`, n ? `В ${kind === 'string' ? 'строке' : 'списке'} ${n} эл., допустимые индексы от 0 до ${n - 1}, а запрошен ${k}.` : 'Список пустой.'); return j; }
 export function sliceIdx(s, n, any) {
   const c = s.c === null ? 1 : int(s.c); if (c === 0) throw perr('ValueError', 'slice step cannot be zero');
   if (c !== 1 && !any && !FP.dbl) throw perr('NotImplementedError', 'only slices with step=1 (aka None) are supported', 'MicroPython умеет срезы с шагом только у списков. Преврати в список: list(s)[::-1]; строку потом собери через "".join(...).');

@@ -3,7 +3,7 @@ name: Сверка с чипом
 on:
   push:
     branches: [main, check]
-    paths: ['src/**', 'tests/chip/**', '.github/workflows/chip.yml']
+    paths: ['src/**', 'tests/**', '.github/workflows/chip.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -19,6 +19,25 @@ env:
   LITTLEFS: ${{ github.workspace }}/tmp/dep/node_modules/littlefs
   UPY_UF2: ${{ github.workspace }}/tmp/dep/micropython.uf2
 jobs:
+  tests:
+    name: Проверки ${{ matrix.part }}
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+        env:
+          JOBS: 4
+          PART: ${{ matrix.part }}
   exact:
     name: Язык и экран ${{ matrix.lang }}
     runs-on: ubuntu-latest

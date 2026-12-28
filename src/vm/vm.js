@@ -4,6 +4,15 @@ import { PySyntaxError } from './pyparse.js';
 import * as O from './pyobj.js';
 const { PyFloat, PyList, PyTuple, PyDict, PySet, PyBytes, PyArray, PyRange, PySlice, PyFunc, PyBound, PyNative, PyClass, PyInst, PyModule, PyIter, PyGen, Cell, PyErr, PyProp, PyStatic, PySuper, NType, PyType, EXC, perr, mkExc, truth } = O;
 
+import { arity } from './arity.js';
+// есть в обычном Python, но нет в MicroPython на Pico
+const NOUPY = {
+  'random.shuffle': 'На плате random.shuffle нет. Перемешать список a: for i in range(len(a) - 1, 0, -1): j = random.randint(0, i); a[i], a[j] = a[j], a[i].', 'random.sample': 'На плате random.sample нет. Выбирай элементы по одному: random.choice(список).', 'random.choices': 'На плате random.choices нет. Используй random.choice(список) в цикле.',
+  'math.hypot': 'На плате math.hypot нет. Напиши math.sqrt(x * x + y * y).', 'math.dist': 'На плате math.dist нет. Напиши math.sqrt((x1 - x2) ** 2 + (y1 - y2) ** 2).', 'math.gcd': 'На плате math.gcd нет. Алгоритм Евклида: while b: a, b = b, a % b.',
+  'time.monotonic': 'На плате time.monotonic нет. Время в миллисекундах: time.ticks_ms().', 'time.perf_counter': 'На плате time.perf_counter нет. Используй time.ticks_us().',
+  'str.zfill': "На плате zfill нет. Нули впереди: '{:03d}'.format(x) или '%03d' % x.", 'str.ljust': "На плате ljust нет. Используй '{:<8}'.format(s).", 'str.rjust': "На плате rjust нет. Используй '{:>8}'.format(s).", 'str.isalnum': 'На плате isalnum нет. Проверь так: s.isalpha() or s.isdigit().', 'str.title': 'На плате title нет.', 'str.capitalize': 'На плате capitalize нет. Напиши s[0].upper() + s[1:].',
+  'ADC.read_uv': 'На Pico у АЦП есть только read_u16(). Вольты: adc.read_u16() * 3.3 / 65535.', 'ADC.read': 'На Pico у АЦП есть только read_u16(): от 0 до 65535.', 'PWM.duty': 'На Pico нет duty(). Используй duty_u16(0…65535).',
+};
 export const BLOCK = Symbol('block');
 export const FL = { WAIT: 1, IRQ: 2, STOP: 4, PAUSE: 8, INT: 16 };
 
@@ -81,10 +90,10 @@ export class VM {
       const posIdx = []; c.params.forEach((p, k) => { if (p.kind === 'pos') posIdx.push(k); });
       for (; i < n && i < need; i++) f.loc[posIdx[i]] = args[i];
       if (n > need) { if (c.varIdx < 0) throw perr('TypeError', `function takes ${need} positional arguments but ${n} were given`, `Функция ${nm} ждёт аргументов: ${need}, а передано: ${n}.${c.params[0] && c.params[0].name === 'self' ? ' Первый аргумент self Python добавляет сам.' : ''}`); f.loc[c.varIdx] = new PyTuple(args.slice(need)); } else if (c.varIdx >= 0) f.loc[c.varIdx] = new PyTuple([]);
-      let extra = null; if (c.kwIdx >= 0) { extra = new PyDict(); f.loc[c.kwIdx] = extra; }
+      let extra = null; if (c.kwIdx >= 0) { extra = new PyDict(kw ? kw.size : 0); f.loc[c.kwIdx] = extra; }
       if (kw) for (const [k, v] of kw) { const j = c.params.findIndex(p => p.name === k && (p.kind === 'pos' || p.kind === 'kwonly')); if (j < 0) { if (extra) { extra.set(k, v); continue; } throw perr('TypeError', `unexpected keyword argument '${k}'`, `У функции ${nm} нет параметра с именем ${k}. Есть: ${c.params.map(p => p.name).join(', ') || 'ни одного'}.`); } if (f.loc[j] !== undefined) throw perr('TypeError', `function got multiple values for argument '${k}'`); f.loc[j] = v; }
-      const d0 = need - fn.defs.length; for (let k = 0; k < need; k++) { const j = posIdx[k]; if (f.loc[j] === undefined) { if (k >= d0) f.loc[j] = fn.defs[k - d0]; else { const miss = posIdx.filter((q, r) => f.loc[q] === undefined && r < d0).map(q => c.params[q].name); throw perr('TypeError', kw || (fn.kwdefs && fn.kwdefs.size) ? `function missing required positional argument #${k + 1}` : `function takes ${d0} positional arguments but ${n} were given`, `Функции ${nm} не хватает аргументов: ${miss.join(', ')}.`); } } }
-      c.params.forEach((p, j) => { if (p.kind === 'kwonly' && f.loc[j] === undefined) { if (fn.kwdefs && fn.kwdefs.has(p.name)) f.loc[j] = fn.kwdefs.get(p.name); else throw perr('TypeError', `function missing required keyword argument '${p.name}'`); } });
+      const d0 = need - fn.defs.length; for (let k = need - 1; k >= 0; k--) { const j = posIdx[k]; if (f.loc[j] === undefined) { if (k >= d0) f.loc[j] = fn.defs[k - d0]; else { const miss = posIdx.filter((q, r) => f.loc[q] === undefined && r < d0).map(q => c.params[q].name); throw perr('TypeError', kw || (fn.kwdefs && fn.kwdefs.size) ? `function missing required positional argument #${k}` : `function takes ${d0} positional arguments but ${n} were given`, `Функции ${nm} не хватает аргументов: ${miss.join(', ')}.`); } } }
+      c.params.forEach((p, j) => { if (p.kind === 'kwonly' && f.loc[j] === undefined) { if (fn.kwdefs && fn.kwdefs.has(p.name)) f.loc[j] = fn.kwdefs.get(p.name); else throw perr('TypeError', kw || (fn.kwdefs && fn.kwdefs.size) || O.FP.dbl ? `function missing required keyword argument '${p.name}'` : 'function missing keyword-only argument', `Параметр ${p.name} передаётся только по имени: ${nm}(${p.name}=…).`); } });
     }
     for (const s of c.cells) f.loc[s] = new Cell(f.loc[s]); if (fn.closure) for (let i = 0; i < c.free.length; i++) f.loc[c.free[i][1]] = fn.closure[i];
     return f;
@@ -97,7 +106,7 @@ export class VM {
       const f = this.mkFrame(fn, args, kw); if (this.f && this.f.d >= this.maxDepth) throw perr('RuntimeError', 'maximum recursion depth exceeded', 'Функция бесконечно вызывает саму себя. Проверь условие выхода из рекурсии.'); this.f = f; this.t += 1.2; return;
     }
     if (fn instanceof PyBound) { args.unshift(fn.self); return this.call(fn.fn, args, kw); }
-    if (fn instanceof PyNative) { this.t += 0.8; const st = this.f.stack; const r = fn.fn(this, args, kw); if (r !== BLOCK) st.push(r === undefined ? null : r); return; }
+    if (fn instanceof PyNative) { this.t += 0.8; if (fn.ar) arity(fn.ar, args.length, kw, fn.name); const st = this.f.stack; const r = fn.fn(this, args, kw); if (r !== BLOCK) st.push(r === undefined ? null : r); return; }
     if (fn instanceof PyClass) return this.instantiate(fn, args, kw);
     if (fn instanceof PyType) { this.t += 0.8; this.f.stack.push(fn.make(this, args, kw)); return; }
     if (fn instanceof NType) { this.t += 2; if (!fn.make) throw perr('TypeError', `cannot create '${fn.name}' instances`); const r = fn.make(this, args, kw || new Map()); this.f.stack.push(r); return; }
@@ -109,7 +118,7 @@ export class VM {
   instantiate(cls, args, kw) {
     const o = new PyInst(cls); if (cls.isSub(EXC.BaseException)) o.args = args; const init = cls.find('__init__'); if (!init && cls.native) { o.nat = cls.native.make(this, args, kw || new Map()); this.f.stack.push(o); return; }
     if (init) { const m = init instanceof PyFunc ? this.mkFrame(init, [o, ...args], kw) : null; if (m) { m.onRet = () => o; this.f = m; return; } init.fn(this, [o, ...args], kw); this.f.stack.push(o); return; }
-    if (args.length && !o.args) throw perr('TypeError', 'object() takes no arguments', `У класса ${cls.name} нет метода __init__ с параметрами.`); this.f.stack.push(o);
+    if (args.length && !o.args && O.FP.dbl) throw perr('TypeError', 'object() takes no arguments', `У класса ${cls.name} нет метода __init__ с параметрами.`); this.f.stack.push(o); // MicroPython лишние аргументы не замечает
   }
   // синхронный вызов из нативного кода
   deep() { if (this.syncDepth >= 40) throw perr('RuntimeError', 'maximum recursion depth exceeded', 'Функция бесконечно вызывает саму себя. Проверь условие выхода из рекурсии.'); }
@@ -142,16 +151,16 @@ export class VM {
       const g = o.cls.find('__getattr__'); if (g) return this.callSync(g, [o, n]);
       throw perr('AttributeError', `'${o.cls.name}' object has no attribute '${n}'`, `У объекта ${o.cls.name} нет ${n}. ${near(n, [...o.d.keys(), ...o.cls.mro.flatMap(c2 => [...c2.ns.keys()])])}`);
     }
-    if (o instanceof PyModule) { const v = o.ns.get(n); if (v !== undefined) return v; throw perr('AttributeError', `'module' object has no attribute '${n}'`, `В модуле ${o.name} нет ${n}. ${near(n, [...o.ns.keys()])}`); }
+    if (o instanceof PyModule) { const v = o.ns.get(n); if (v !== undefined) return v; throw perr('AttributeError', `'module' object has no attribute '${n}'`, NOUPY[o.name + '.' + n] || `В модуле ${o.name} нет ${n}. ${near(n, [...o.ns.keys()])}`); }
     if (o instanceof PyClass) { const v = o.find(n); if (v !== undefined) return v instanceof PyStatic ? (v.cls ? new PyBound(o, v.f) : v.f) : v; if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`, near(n, [...o.ns.keys()])); }
     if (o instanceof PySuper) { const mro = o.self.cls.mro, i = mro.indexOf(o.cls); for (const c of mro.slice(i + 1)) { const v = c.ns.get(n); if (v !== undefined) return v instanceof PyFunc ? new PyBound(o.self, v) : v; } const nt = o.self.cls.native; if (n === '__init__') return new PyNative('__init__', (vm, a, kw) => { if (o.self.args !== undefined) o.self.args = a; if (nt) o.self.nat = nt.make(vm, a, kw || new Map()); return null; }); if (nt && n in nt.methods) return new PyNative(n, (vm, a, kw) => nt.methods[n](vm, o.self.nat, a, kw)); throw perr('AttributeError', `'super' object has no attribute '${n}'`); }
     if (o instanceof NType) { if (n in o.consts) return o.consts[n]; if (o.methods && n in o.methods) return new PyNative(n, (vm, a, kw) => o.methods[n](vm, a[0], a.slice(1), kw)); if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`, `${near(n, [...Object.keys(o.consts), ...Object.keys(o.methods || {})])}`); }
-    if (o instanceof PyType) { const t = this.typeMethods[o.name]; if (t && t[n]) return new PyNative(n, (vm, a, kw) => t[n](vm, a[0], a.slice(1), kw)); if (o.statics && o.statics[n]) return o.statics[n]; if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`); }
+    if (o instanceof PyType) { const t = this.typeMethods[o.name]; if (o.statics && o.statics[n]) return o.statics[n]; if (t && t[n]) return new PyNative(n, (vm, a, kw) => t[n](vm, a[0], a.slice(1), kw)); if (o.statics && o.statics[n]) return o.statics[n]; if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`); }
     if (o && o.$t) { const t = o.$t; if (t.props && n in t.props) return t.props[n](this, o); if (n in t.methods) return new PyNative(n, (vm, a, kw) => t.methods[n](vm, o, a, kw)); if (n in t.consts) return t.consts[n]; throw perr('AttributeError', `'${t.name}' object has no attribute '${n}'`, near(n, [...Object.keys(t.methods), ...Object.keys(t.consts)])); }
     const tm = this.typeMethods[O.typeName(o)]; if (tm && tm[n]) return new PyNative(n, (vm, a, kw) => tm[n](vm, o, a, kw));
     if (o instanceof PyFunc && n === '__name__') return o.name; if (n === '__class__') return this.builtins.get('type').make(this, [o]);
     if (typeof o === 'object' && o instanceof PyFloat === false && o instanceof PyRange) { if (n === 'start') return o.a; if (n === 'stop') return o.b; if (n === 'step') return o.c; }
-    throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '${n}'`, o === null ? `Слева от точки стоит None. Проверь, что значение было получено до обращения к .${n}.` : near(n, Object.keys(tm || {})));
+    throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '${n}'`, o === null ? `Слева от точки стоит None. Проверь, что значение было получено до обращения к .${n}.` : NOUPY[O.typeName(o) + '.' + n] || near(n, Object.keys(tm || {})));
   }
   setattr(o, n, v) {
     if (o instanceof PyInst) { const c = o.cls.find(n); if (c instanceof PyProp && c.set) { this.callSync(c.set, [o, v]); return; } o.d.set(n, v); return; }
@@ -163,7 +172,7 @@ export class VM {
     if (o instanceof PyDict) { const v = o.get(k); if (v === undefined) throw perr('KeyError', k, `В словаре нет ключа ${O.repr(this, k)}. Проверить наличие можно так: if ключ in словарь.`); return v; }
     if (typeof o === 'string') { const cs = /[\ud800-\udfff]/.test(o) ? [...o] : o; if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, cs.length); return c === 1 && typeof cs === 'string' ? cs.slice(a, Math.max(a, b)) : r.map(i => cs[i]).join(''); } return cs[O.seqIndex(k, cs.length, 'str')]; }
     if (o instanceof PyArray) { if (k instanceof PySlice) { const r = new PyArray(o.code, O.sliceIdx(k, o.a.length).r.map(i => o.a[i])); r.isF = o.isF; return r; } const v = o.a[O.seqIndex(k, o.a.length, 'array')]; return o.isF ? new PyFloat(v) : v; }
-    if (o instanceof PyBytes) { if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, o.b.length); if (o.view && c === 1) { const x = new PyBytes(o.b.subarray(a, Math.max(a, b)), true); x.view = true; return x; } return new PyBytes(Uint8Array.from(r.map(i => o.b[i])), o.mut); } return o.b[O.seqIndex(k, o.b.length, 'bytes')]; }
+    if (o instanceof PyBytes) { if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, o.b.length); if (o.view && c === 1) { const x = new PyBytes(o.b.subarray(a, Math.max(a, b)), true); x.view = true; return x; } return new PyBytes(Uint8Array.from(r.map(i => o.b[i])), o.mut); } return o.b[O.seqIndex(k, o.b.length, o.mut ? 'bytearray' : 'bytes')]; }
     if (o instanceof PyRange) { if (k instanceof PySlice) return new PyList(O.sliceIdx(k, o.n, true).r.map(i => o.a + o.c * i)); return o.a + o.c * O.seqIndex(k, o.n, 'range'); }
     if (o && o.$t && o.$t.getitem) return o.$t.getitem(this, o, k); if (o instanceof PyInst) { const m = o.cls.find('__getitem__'); if (m) return this.callSync(m, [o, k]); }
     throw perr('TypeError', `'${O.typeName(o)}' object isn't subscriptable`, o === null ? 'Значение None нельзя индексировать.' : o instanceof PyFunc || o instanceof PyNative ? 'Квадратные скобки стоят после функции. Вызов функции пишется в круглых скобках.' : '');
@@ -235,7 +244,7 @@ export class VM {
             case 30 /*INDEX*/: { const i = st.pop(), k = st.length - 1; st[k] = this.getitem(st[k], i); break; } case 31 /*SINDEX*/: { const i = st.pop(), o = st.pop(); this.setitem(o, i, st.pop()); break; }
             case 32 /*DINDEX*/: { const i = st.pop(), o = st.pop(); if (o instanceof PyDict) { if (!o.del(i)) throw perr('KeyError', i); } else if (o instanceof PyList) { if (i instanceof PySlice) { const r = new Set(O.sliceIdx(i, o.a.length).r); o.a = o.a.filter((_, j) => !r.has(j)); } else o.a.splice(O.seqIndex(i, o.a.length, 'list'), 1); } else throw perr('TypeError', `'${O.typeName(o)}' object doesn't support item deletion`); break; }
             case 33 /*TUPLE*/: st.push(new PyTuple(a ? st.splice(st.length - a, a) : [])); break; case 34 /*LIST*/: st.push(new PyList(a ? st.splice(st.length - a, a) : [])); break;
-            case 35 /*SET*/: st.push(new PySet(a ? st.splice(st.length - a, a) : [])); break; case 36 /*DICT*/: st.push(new PyDict()); break;
+            case 35 /*SET*/: st.push(new PySet(a ? st.splice(st.length - a, a) : [], a)); break; case 36 /*DICT*/: st.push(new PyDict(a || 0)); break;
             case 37 /*LAPPEND*/: { const v = st.pop(); st[st.length - 1].a.push(v); break; } case 38 /*LEXTEND*/: { const v = st.pop(); const x = O.toArr(this, v); st[st.length - 1].a.push(...x); break; }
             case 39 /*SADD*/: { const v = st.pop(); st[st.length - 1].add(v); break; } case 40 /*DSET*/: { const v = st.pop(), k = st.pop(); st[st.length - 1].set(k, v); break; } case 41 /*DUPD*/: { const v = st.pop(); if (!(v instanceof PyDict)) throw perr('TypeError', 'argument must be a mapping'); for (const e of v.m.values()) st[st.length - 1].set(e[0], e[1]); break; }
             case 42 /*L2T*/: { const l = st.pop(); st.push(a === 'set' ? new PySet(l.a) : new PyTuple(l.a)); break; } case 43 /*SLICE*/: { const z = st.pop(), y = st.pop(), x = st.pop(); st.push(new PySlice(x, y, z)); break; }
