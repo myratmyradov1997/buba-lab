@@ -17,6 +17,9 @@ const NOUPY = {
 export const BLOCK = Symbol('block');
 export const FL = { WAIT: 1, IRQ: 2, STOP: 4, PAUSE: 8, INT: 16, SPLIT: 64 }, PARK = ['f', 'wait', 'irqs', 'irqOff', 'inIrq', 'flags', 't'];
 
+// есть на плате, но в тренажёре не сделано: говорим об этом прямо, чтобы ученик не искал ошибку у себя
+const ABSENT = { rp2: 'автоматы PIO', cmath: 'комплексные числа', hashlib: 'хеши', uctypes: 'доступ к памяти', onewire: 'шина 1-Wire', dht: 'датчик DHT', builtins: 'список встроенных функций', 'machine.UART': 'порт UART', 'machine.SPI': 'шина SPI', 'machine.SoftSPI': 'шина SPI', 'machine.I2S': 'звук по I2S', 'machine.mem32': 'доступ к регистрам', 'machine.mem16': 'доступ к регистрам', 'machine.mem8': 'доступ к регистрам', 'machine.bitstream': 'вывод битов', 'machine.deepsleep': 'глубокий сон' };
+const absent = n => ABSENT[n] && `На плате ${n} есть (${ABSENT[n]}), а в тренажёре нет. Это не ошибка в программе, но проверить её можно только на роботе.`;
 const LIBS = { 'asyncio.py': ASYNCIO, 'uasyncio.py': ASYNCIO }; // модули на Python, которые есть в прошивке
 const IOPS = { '+': '__iadd__', '-': '__isub__', '*': '__imul__', '/': '__itruediv__', '//': '__ifloordiv__', '%': '__imod__', '**': '__ipow__', '&': '__iand__', '|': '__ior__', '^': '__ixor__', '<<': '__ilshift__', '>>': '__irshift__' };
 export class Frame {
@@ -164,7 +167,7 @@ export class VM {
       const g = o.cls.find('__getattr__'); if (g) return this.callSync(g, [o, n]);
       throw perr('AttributeError', `'${o.cls.name}' object has no attribute '${n}'`, `У объекта ${o.cls.name} нет ${n}. ${near(n, [...o.d.keys(), ...o.cls.mro.flatMap(c2 => [...c2.ns.keys()])])}`);
     }
-    if (o instanceof PyModule) { const v = o.ns.get(n); if (v !== undefined) return v; throw perr('AttributeError', `'module' object has no attribute '${n}'`, NOUPY[o.name + '.' + n] || `В модуле ${o.name} нет ${n}. ${near(n, [...o.ns.keys()])}`); }
+    if (o instanceof PyModule) { const v = o.ns.get(n); if (v !== undefined) return v; throw perr('AttributeError', `'module' object has no attribute '${n}'`, NOUPY[o.name + '.' + n] || absent(o.name + '.' + n) || `В модуле ${o.name} нет ${n}. ${near(n, [...o.ns.keys()])}`); }
     if (o instanceof PyClass) { const v = o.find(n); if (v !== undefined) return v instanceof PyStatic ? (v.cls ? new PyBound(o, v.f) : v.f) : v; if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`, near(n, [...o.ns.keys()])); }
     if (o instanceof PySuper) { const mro = o.self.cls.mro, i = mro.indexOf(o.cls); for (const c of mro.slice(i + 1)) { const v = c.ns.get(n); if (v !== undefined) return v instanceof PyFunc ? new PyBound(o.self, v) : v; } const nt = o.self.cls.native; if (n === '__init__') return new PyNative('__init__', (vm, a, kw) => { if (o.self.args !== undefined) o.self.args = a; if (nt) o.self.nat = nt.make(vm, a, kw || new Map()); return null; }); if (nt && n in nt.methods) return new PyNative(n, (vm, a, kw) => nt.methods[n](vm, o.self.nat, a, kw)); throw perr('AttributeError', `'super' object has no attribute '${n}'`); }
     if (o instanceof NType) { if (n in o.consts) return o.consts[n]; if (o.methods && n in o.methods) return new PyNative(n, (vm, a, kw) => o.methods[n](vm, a[0], a.slice(1), kw)); if (n === '__name__') return o.name; throw perr('AttributeError', `type object '${o.name}' has no attribute '${n}'`, `${near(n, [...Object.keys(o.consts), ...Object.keys(o.methods || {})])}`); }
@@ -201,7 +204,7 @@ export class VM {
   importModule(name) {
     if (this.modules.has(name)) return this.modules.get(name); if (this.nativeModules[name] && !(this.files.has(name + '.py') && !CORE.has(name))) { const m = this.nativeModules[name](this); this.modules.set(name, m); return m; }
     const file = name.replace(/\./g, '/') + '.py'; if (this.files.has(file) || LIBS[file]) return null;
-    throw perr('ImportError', `no module named '${name}'`, ({ RPi: 'Это библиотека Raspberry Pi. На Pico используй модуль machine.', numpy: 'На Pico нет numpy: считай с помощью списков и модуля math.', matplotlib: 'Графики matplotlib строят на компьютере, а не на Pico. В симуляторе есть вкладка «Графики».', pandas: 'На Pico нет pandas.', cv2: 'OpenCV на Pico не работает.' })[name.split('.')[0]] || `Файла ${file} нет на Pico. Создай его кнопкой «+» рядом с вкладками. ${near(name, Object.keys(this.nativeModules))}`);
+    throw perr('ImportError', `no module named '${name}'`, ({ RPi: 'Это библиотека Raspberry Pi. На Pico используй модуль machine.', numpy: 'На Pico нет numpy: считай с помощью списков и модуля math.', matplotlib: 'Графики matplotlib строят на компьютере, а не на Pico. В симуляторе есть вкладка «Графики».', pandas: 'На Pico нет pandas.', cv2: 'OpenCV на Pico не работает.', network: 'У Pico 2 нет Wi-Fi: модуль network есть только на Pico 2 W.', bluetooth: 'У Pico 2 нет Bluetooth: модуль bluetooth есть только на Pico 2 W.' })[name.split('.')[0]] || absent(name) || `Файла ${file} нет на Pico. Создай его кнопкой «+» рядом с вкладками. ${near(name, Object.keys(this.nativeModules))}`);
   }
 
   // ---------- исключения
@@ -309,7 +312,7 @@ export class VM {
             case 62 /*WENTER*/: { const o = st.pop(); if (o && o.$t) { const r = o.$t.methods.__enter__ ? o.$t.methods.__enter__(this, o, []) : o; if (r !== BLOCK) st.push(r); break; } const m = o instanceof PyInst && o.cls.find('__enter__'); if (!m) throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '__enter__'`); this.call(m, [o], null); break; }
             case 63 /*WEXIT*/: { const o = f.loc[a[0]], m = f.loc[a[1]]; if (o.$t) { if (o.$t.methods.__exit__) o.$t.methods.__exit__(this, o, []); break; } const x = o.cls.find('__exit__'), ex = m && m.r === 'raise' ? m.exc : null; if (truth(this, this.callSync(x, [o, ex ? ex.cls : null, ex, null])) && ex) f.loc[a[1]] = null; break; }
             case 64 /*IMPORT*/: { const m = this.importModule(a); if (m) { st.push(m); break; } this.loadUser(a); break; }
-            case 65 /*FROMI*/: { const m = st.pop(); const v = m.ns.get(a[0]); if (v === undefined) throw perr('ImportError', `can't import name '${a[0]}'`, `В модуле ${a[1]} нет имени ${a[0]}. ${near(a[0], [...m.ns.keys()])}`); st.push(v); break; }
+            case 65 /*FROMI*/: { const m = st.pop(); const v = m.ns.get(a[0]); if (v === undefined) throw perr('ImportError', `can't import name '${a[0]}'`, NOUPY[a[1] + '.' + a[0]] || absent(a[1] + '.' + a[0]) || `В модуле ${a[1]} нет имени ${a[0]}. ${near(a[0], [...m.ns.keys()])}`); st.push(v); break; }
             case 66 /*STARI*/: { const m = st.pop(); for (const [k, v] of m.ns) if (!k.startsWith('_')) f.globals.set(k, v); break; }
             case 67 /*YIELD*/: { const v = st.pop(), g = f.gen; g.running = false; this.f = f.prev; f.prev = null; this.f.stack.push(v); break; }
             case 68 /*FMT*/: { const sp = st.pop(), v = st.pop(); st.push(a === 'r' ? O.fmtSpec(this, O.repr(this, v), sp) : O.fmtSpec(this, a === 's' ? O.str(this, v) : v, sp)); break; }

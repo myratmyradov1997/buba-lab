@@ -211,6 +211,66 @@ void loop() {
   delay(20);
 }
 `) },
+  { id: 'cores', t: 'Два ядра', d: 'Одно ведёт по линии, второе мигает и считает секунды', field: 'oval', start: { x: 900, y: 250, th: 0 },
+    py: () => py(['mot', 'line', 'rgb'], `
+import _thread
+
+seconds = 0
+
+def show():                      # работает на втором ядре
+    global seconds
+    while True:
+        fill((0, 0, 40) if seconds % 2 else (0, 40, 0))
+        sleep_ms(1000)
+        seconds += 1
+
+_thread.start_new_thread(show, ())
+
+old, shown = 0, 0
+while True:                      # первое ядро занято только линией
+    left, right = read_line()
+    error = left - right
+    u = 0.35 * error + 1.6 * (error - old)
+    old = error
+    drive(38 - u, 38 + u)
+    if shown != seconds:
+        shown = seconds
+        print("прошло секунд:", shown)
+    sleep_ms(5)
+`), cpp: () => cpp(['mot', 'line', 'rgb'], `
+volatile int seconds = 0;        // общая переменная двух ядер
+int shown = 0;
+float oldError = 0;
+
+void setup() {                   // первое ядро: линия
+  Serial.begin(115200);
+  motorsBegin();
+  analogReadResolution(16);
+}
+
+void loop() {
+  float error = normLine(analogRead(26)) - normLine(analogRead(27));
+  float u = 0.35 * error + 1.6 * (error - oldError);
+  oldError = error;
+  drive(38 - u, 38 + u);
+  if (shown != seconds) {
+    shown = seconds;
+    Serial.printf("прошло секунд: %d\\n", shown);
+  }
+  delay(5);
+}
+
+void setup1() {                  // второе ядро: светодиоды и время
+  leds.begin();
+}
+
+void loop1() {
+  if (seconds % 2) fillAll(0, 0, 40);
+  else fillAll(0, 40, 0);
+  delay(1000);
+  seconds++;
+}
+`) },
   { id: 'fsm', t: 'Каркас олимпиадной программы', d: 'Старт по кнопке, состояния, индикация, проверка времени', field: 'crosses', start: { x: 230, y: 450, th: 0 },
     py: () => py(['btn', 'rgb', 'mot', 'enc', 'go', 'line', 'follow'], `
 WAIT, RUN, FINISH = 0, 1, 2      # состояния
