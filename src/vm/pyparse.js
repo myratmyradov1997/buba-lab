@@ -111,7 +111,7 @@ export function tokenize(src, startLine = 1) {
         if (!FP.dbl) { let e = 0, k = i + 1; while (k < n && (e || !(src[k] === ':' || src[k] === '}' || (src[k] === '!' && /^[rs][:}]/.test(src.slice(k + 1, k + 3)))))) { if (src[k] === '[' || src[k] === '{') e++; else if (src[k] === ']' || src[k] === '}') e--; k++; } if (k !== j) throw new PySyntaxError('такое выражение внутри f-строки плата не понимает', line, i - lineStart + 1, 'В скобках f-строки на Pico нельзя писать двоеточие, фигурные скобки и другие сложные выражения. Сначала сохрани значение в переменную, потом подставь её.'); }
         let expr = src.slice(i + 1, j), eq = null;
         if (!expr.trim()) throw new PySyntaxError('пустые скобки {} в f-строке', line, i - lineStart + 1);
-        if (/[^=!<>]=\s*$/.test(expr)) { eq = expr; expr = expr.replace(/=\s*$/, ''); }
+        if (/[^=!<>]=\s*$/.test(expr) && (FP.dbl || expr.endsWith('='))) { eq = expr; expr = expr.replace(/=\s*$/, ''); }
         let conv = null, spec = null;
         if (src[j] === '!') { conv = src[j + 1]; j += 2; }
         if (src[j] === ':') {
@@ -204,7 +204,7 @@ export class Parser {
       }
       case 'elif': case 'else': this.err(`«${t.v}» без своего if`, 'Проверь отступ: else и elif стоят на том же уровне, что и if.'); break;
       case 'except': case 'finally': this.err(`«${t.v}» без своего try`); break;
-      case 'async': case 'await': this.err('async/await в симуляторе не поддерживаются'); break;
+      case 'async': { this.p++; const l = t.l; if (this.is('def')) { out.push(this.def([], true)); return; } if (!this.inAsync) this.err('async for и async with работают только внутри async def'); const r = []; this.stmt(r); out.push(...this.asyncStmt(r[0], l)); return; }
     }
     if (this.is('@')) {
       const decs = [];
@@ -244,11 +244,18 @@ export class Parser {
     }
     return ps;
   }
-  def(decs) {
+  // async with и async for раскладываются на обычные команды с await, как это делает компилятор MicroPython
+  asyncStmt(s, l) {
+    const N = id => ({ t: 'Name', id, l }), C = v => ({ t: 'Const', v, l }), call = (o, m, ...args) => ({ t: 'YieldFrom', l, e: { t: 'Call', f: { t: 'Attr', e: o, name: m, l }, args, kw: [], star: false, l } }), set = (x, value) => ({ t: 'Assign', targets: [x], value, l }), k = this.aN = (this.aN || 0) + 1;
+    if (s.t === 'With') return s.items.reduceRight((body, it, i) => { const m = `_aw${k}_${i}`, ok = m + 'k', er = m + 'e'; return [set(N(m), it.e), it.as ? set(it.as, call(N(m), '__aenter__')) : { t: 'Expr', e: call(N(m), '__aenter__'), l }, set(N(ok), C(true)), { t: 'Try', l, orelse: [], body: [{ t: 'Try', l, orelse: [], fin: [], body, handlers: [{ type: N('BaseException'), name: er, l, body: [set(N(ok), C(false)), { t: 'If', l, test: { t: 'Not', e: call(N(m), '__aexit__', { t: 'Call', f: N('type'), args: [N(er)], kw: [], star: false, l }, N(er), C(null)), l }, body: [{ t: 'Raise', e: null, l }], orelse: [] }] }] }], handlers: [], fin: [{ t: 'If', l, test: N(ok), body: [{ t: 'Expr', e: call(N(m), '__aexit__', C(null), C(null), C(null)), l }], orelse: [] }] }]; }, s.body);
+    if (s.t === 'For') { const m = `_af${k}`; return [set(N(m), { t: 'Call', f: { t: 'Attr', e: s.iter, name: '__aiter__', l }, args: [], kw: [], star: false, l }), { t: 'While', l, test: C(true), orelse: [], body: [{ t: 'Try', l, orelse: [], fin: [], body: [set(s.target, call(N(m), '__anext__'))], handlers: [{ type: N('StopAsyncIteration'), name: null, l, body: [...s.orelse, { t: 'Break', l }] }] }, ...s.body] }]; }
+    this.err('после async нужно def, for или with');
+  }
+  def(decs, async = false) {
     const l = this.tok.l; this.p++; const name = this.id('имя функции');
     this.need('(', 'после имени функции нужны круглые скобки', `Правильно: def ${name}():`); const params = this.params(')'); this.need(')');
     if (this.eat('->')) this.expr();
-    return { t: 'Def', name, params, body: this.block('def'), decs, l };
+    const was = [this.inAsync, this.inDef]; this.inAsync = async; this.inDef = true; const body = this.block('def'); [this.inAsync, this.inDef] = was; return { t: 'Def', name, params, body, decs, l, async };
   }
   cls(decs) {
     const l = this.tok.l; this.p++; const name = this.id('имя класса'); const bases = [];
@@ -358,6 +365,7 @@ export class Parser {
   noSpread() { if (!FP.dbl) this.err('распаковку **d внутри словаря плата не понимает', 'Создай копию и дополни её: e = d.copy(); e.update(другой_словарь).'); }
   power() { const a = this.postfix(); if (this.is('**')) { const l = this.tok.l; this.p++; return { t: 'Bin', op: '**', a, b: this.unary(), l }; } return a; }
   postfix() {
+    if (this.is('await')) { const l = this.tok.l; if (!this.inAsync && (FP.dbl || !this.inDef)) this.err('await работает только внутри async def', 'Объяви функцию так: async def имя(): — и запусти её через asyncio.run(имя()).'); this.p++; return { t: 'YieldFrom', e: this.postfix(), l, aw: true }; }
     let e = this.atom();
     for (;;) {
       const l = this.tok.l;

@@ -1,4 +1,5 @@
 // Виртуальная машина: исполняет байткод Python и C++, ведёт виртуальное время в микросекундах.
+import { ASYNCIO } from './asyncio.js';
 import { OP, compilePython } from './pycompile.js';
 import { PySyntaxError } from './pyparse.js';
 import * as O from './pyobj.js';
@@ -14,8 +15,9 @@ const NOUPY = {
   'ADC.read_uv': 'На Pico у АЦП есть только read_u16(). Вольты: adc.read_u16() * 3.3 / 65535.', 'ADC.read': 'На Pico у АЦП есть только read_u16(): от 0 до 65535.', 'PWM.duty': 'На Pico нет duty(). Используй duty_u16(0…65535).',
 };
 export const BLOCK = Symbol('block');
-export const FL = { WAIT: 1, IRQ: 2, STOP: 4, PAUSE: 8, INT: 16 };
+export const FL = { WAIT: 1, IRQ: 2, STOP: 4, PAUSE: 8, INT: 16, SPLIT: 64 }, PARK = ['f', 'wait', 'irqs', 'irqOff', 'inIrq', 'flags', 't'];
 
+const LIBS = { 'asyncio.py': ASYNCIO, 'uasyncio.py': ASYNCIO }; // модули на Python, которые есть в прошивке
 const IOPS = { '+': '__iadd__', '-': '__isub__', '*': '__imul__', '/': '__itruediv__', '//': '__ifloordiv__', '%': '__imod__', '**': '__ipow__', '&': '__iand__', '|': '__ior__', '^': '__ixor__', '<<': '__ilshift__', '>>': '__irshift__' };
 export class Frame {
   constructor(code, globals, prev) { this.d = prev ? prev.d + 1 : 0; this.code = code; this.pc = 0; this.stack = []; this.loc = new Array(code.slots.length); this.globals = globals; this.prev = prev; this.blocks = []; this.fn = null; this.onRet = null; this.irq = false; this.root = false; this.gen = null; this.ns = null; this.genMode = null; this.line = 0; this.saved = null; }
@@ -30,7 +32,7 @@ export class VM {
   }
   // ---------- запуск
   start(mainName = 'main.py') {
-    this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.modules.clear(); this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0;
+    this.core1 = null; this.onCore1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.modules.clear(); this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0;
     const src = this.files.get(mainName); let code;
     try { code = compilePython(src, mainName); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; this.fail({ type: 'SyntaxError', msg: e.message, line: e.line, col: e.col, file: mainName, hint: e.hint }); return false; }
     const g = new Map([['__name__', '__main__']]); this.main = new PyModule('__main__', g); this.modules.set('__main__', this.main); this.f = new Frame(code, g, null); return true;
@@ -49,18 +51,18 @@ export class VM {
   }
   setBreaks(file, lines) { if (lines.size) this.breaks.set(file, lines); else this.breaks.delete(file); this.dbg = !!this.step || this.breaks.size > 0; }
   onLine(f, line) {
-    if (this.syncDepth) return; let stop = false; const b = this.breaks.get(f.code.file); if (b && b.has(line)) stop = true; const s = this.step;
+    if (this.syncDepth || this.onCore1) return; let stop = false; const b = this.breaks.get(f.code.file); if (b && b.has(line)) stop = true; const s = this.step;
     if (s && !stop) { if (f.irq || this.inIrq) return; if (s.kind === 'into') stop = true; else { let d = 0; for (let x = f; x; x = x.prev) d++; if (s.kind === 'over' && d <= s.depth) stop = true; if (s.kind === 'out' && d < s.depth) stop = true; } }
     if (stop) { this.step = null; this.dbg = this.breaks.size > 0; this.flags |= FL.PAUSE; if (this.onPause) this.onPause(f, line); }
   }
   // ---------- ожидание
   sleepUs(us) { if (us <= 0) return null; this.wait = { until: this.t + us, poll: null, result: null }; this.flags |= FL.WAIT; return BLOCK; }
   waitFor(poll, timeoutUs, onTimeout) { const r = poll(); if (r !== undefined) return r; this.wait = { until: this.t + timeoutUs, poll, result: onTimeout }; this.flags |= FL.WAIT; return BLOCK; }
-  queueIrq(fn, args, src) { if (src) { if (src.pending >= (src.max || 1)) return; src.pending++; } this.irqs.push({ fn, args, src }); this.flags |= FL.IRQ; }
+  queueIrq(fn, args, src) { if (src) { if (src.pending >= (src.max || 1)) return; src.pending++; } const c = this.onCore1 ? this.core1 : this; c.irqs.push({ fn, args, src }); c.flags |= FL.IRQ; } // прерывания обслуживает нулевое ядро
 
   // служебные состояния; true — выйти из run
   service(tEnd) {
-    if (this.flags & FL.PAUSE && !this.syncDepth) return true;
+    if (this.flags & FL.PAUSE && !this.syncDepth) return true; if (this.flags & FL.SPLIT && !this.syncDepth) { this.flags &= ~FL.SPLIT; return true; }
     if (this.flags & FL.INT && !this.inIrq) { this.flags &= ~FL.INT; if (this.wait) { this.wait = null; this.flags &= ~FL.WAIT; if (this.f) this.f.stack.push(null); } if (this.f) this.raise(mkExc(EXC.KeyboardInterrupt, [])); return false; }
     if (this.flags & FL.IRQ && !this.irqOff && !this.inIrq) {
       const q = this.irqs.shift(); if (!this.irqs.length) this.flags &= ~FL.IRQ; if (q.src) q.src.pending--; const sv = this.wait; this.wait = null; this.flags &= ~FL.WAIT; this.t += 2; this.pushIrq(q, sv); return false;
@@ -137,6 +139,16 @@ export class VM {
     if (g.done) return undefined; this.deep(); const f0 = this.f, tramp = new Frame(TRAMP, f0 ? f0.globals : new Map(), f0); tramp.root = true; this.f = tramp; this.syncDepth++;
     try { this.resumeGen(g, null, 'sync'); this.runSync(tramp); const r = tramp.stack.pop(); return r === GEN_END ? undefined : r; } finally { this.syncDepth--; this.f = f0; }
   }
+  // бросить исключение внутрь генератора: оно попадает в самый вложенный yield from (await)
+  throwGen(g, exc, mode, target) {
+    if (!O.isExcInst(exc)) exc = perr('TypeError', 'exceptions must derive from BaseException').exc;
+    if (g.running) throw perr('ValueError', 'generator already executing'); if (g.done) throw new PyErr(exc); const f = g.frame, was = g.started; g.running = g.started = true; f.prev = this.f; f.d = this.f ? this.f.d + 1 : 0; f.genMode = { mode, target }; this.f = f;
+    if (was && f.code.ops[f.pc - 2] === 89) { const x = f.code.args[f.pc - 2], it = f.loc[x[0]]; if (it instanceof PyGen && !it.done) { f.pc--; this.throwGen(it, exc, 'for2', x[1]); return; } } this.raise(exc);
+  }
+  closeGen(g) {
+    if (!g.started || g.done) { g.done = true; return; } this.deep(); const f0 = this.f, tramp = new Frame(TRAMP, f0 ? f0.globals : new Map(), f0); tramp.root = true; this.f = tramp; this.syncDepth++;
+    try { this.throwGen(g, mkExc(EXC.GeneratorExit, []), 'sync'); this.runSync(tramp); if (tramp.stack.pop() !== GEN_END) throw perr('RuntimeError', 'generator ignored GeneratorExit'); } catch (e) { if (!(e instanceof PyErr) || !(e.exc.cls === EXC.GeneratorExit || e.exc.cls === EXC.StopIteration)) throw e; } finally { this.syncDepth--; this.f = f0; }
+  }
   resumeGen(g, val, mode, target) {
     if (g.running) throw perr('ValueError', 'generator already executing'); const f = g.frame; g.running = true; if (g.started) f.stack.push(val); g.started = true; f.prev = this.f; f.d = this.f ? this.f.d + 1 : 0; f.genMode = { mode, target }; this.f = f;
   }
@@ -175,7 +187,7 @@ export class VM {
     if (typeof o === 'string') { const cs = /[\ud800-\udfff]/.test(o) ? [...o] : o; if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, cs.length); return c === 1 && typeof cs === 'string' ? cs.slice(a, Math.max(a, b)) : r.map(i => cs[i]).join(''); } return cs[O.seqIndex(k, cs.length, 'str')]; }
     if (o instanceof PyArray) { if (k instanceof PySlice) { const r = new PyArray(o.code, O.sliceIdx(k, o.a.length).r.map(i => o.a[i])); r.isF = o.isF; return r; } const v = o.a[O.seqIndex(k, o.a.length, 'array')]; return o.isF ? new PyFloat(v) : v; }
     if (o instanceof PyBytes) { if (k instanceof PySlice) { const { r, a, b, c } = O.sliceIdx(k, o.b.length); if (o.view && c === 1) { const x = new PyBytes(o.b.subarray(a, Math.max(a, b)), true); x.view = true; return x; } return new PyBytes(Uint8Array.from(r.map(i => o.b[i])), o.mut); } return o.b[O.seqIndex(k, o.b.length, o.mut ? 'bytearray' : 'bytes')]; }
-    if (o instanceof PyRange) { if (k instanceof PySlice) return new PyList(O.sliceIdx(k, o.n, true).r.map(i => o.a + o.c * i)); return o.a + o.c * O.seqIndex(k, o.n, 'range'); }
+    if (o instanceof PyRange) { if (k instanceof PySlice) { const { a, b, c } = O.sliceIdx(k, o.n, true); return new PyRange(o.a + a * o.c, o.a + b * o.c, c * o.c); } return o.a + o.c * O.seqIndex(k, o.n, 'range'); }
     if (o && o.$t && o.$t.getitem) return o.$t.getitem(this, o, k); if (o instanceof PyInst) { const m = o.cls.find('__getitem__'); if (m) return this.callSync(m, [o, k]); if (o.nat instanceof Object) return this.getitem(o.nat, k); }
     throw perr('TypeError', `'${O.typeName(o)}' object isn't subscriptable`, o === null ? 'Значение None нельзя индексировать.' : o instanceof PyFunc || o instanceof PyNative ? 'Квадратные скобки стоят после функции. Вызов функции пишется в круглых скобках.' : '');
   }
@@ -188,7 +200,7 @@ export class VM {
   }
   importModule(name) {
     if (this.modules.has(name)) return this.modules.get(name); if (this.nativeModules[name] && !(this.files.has(name + '.py') && !CORE.has(name))) { const m = this.nativeModules[name](this); this.modules.set(name, m); return m; }
-    const file = name.replace(/\./g, '/') + '.py'; if (this.files.has(file)) return null;
+    const file = name.replace(/\./g, '/') + '.py'; if (this.files.has(file) || LIBS[file]) return null;
     throw perr('ImportError', `no module named '${name}'`, ({ RPi: 'Это библиотека Raspberry Pi. На Pico используй модуль machine.', numpy: 'На Pico нет numpy: считай с помощью списков и модуля math.', matplotlib: 'Графики matplotlib строят на компьютере, а не на Pico. В симуляторе есть вкладка «Графики».', pandas: 'На Pico нет pandas.', cv2: 'OpenCV на Pico не работает.' })[name.split('.')[0]] || `Файла ${file} нет на Pico. Создай его кнопкой «+» рядом с вкладками. ${near(name, Object.keys(this.nativeModules))}`);
   }
 
@@ -204,12 +216,26 @@ export class VM {
   }
   describe(exc) { const m = O.str(this, exc); return { type: exc.cls.name, msg: m, hint: exc.hint || '', tb: exc.tb, line: exc.tb && exc.tb.length ? exc.tb[exc.tb.length - 1].line : 0, file: exc.tb && exc.tb.length ? exc.tb[exc.tb.length - 1].file : '' }; }
   die(exc) {
+    if (this.onCore1 && this.lang === 'py') { if (!exc.cls.isSub(EXC.SystemExit)) { const e = this.describe(exc); this.out(`Unhandled exception in thread started by <function ${this.name1}>\nTraceback (most recent call last):\n${(e.tb || []).map(x => `  File "${x.file}", line ${x.line}, in ${x.name}\n`).join('')}${e.type}: ${e.msg}\n`, 'err'); if (e.hint) this.out('Подсказка: ' + e.hint + '\n', 'hint'); } this.end1(); return; }
     if (exc.cls.isSub(EXC.SystemExit)) { this.halted = true; this.exitReason = 'exit'; return; }
     if (exc.cls === EXC.KeyboardInterrupt) { this.fail({ ...this.describe(exc), msg: '' }); this.exitReason = 'interrupt'; return; } this.fail(this.describe(exc));
   }
 
   // ---------- основной цикл
+  // Два ядра Pico 2 (_thread в Python, setup1 и loop1 в C++) исполняются по очереди отрезками по 20 мкс модельного времени
+  launch1(f, name = '') { f.prev = null; f.d = 0; this.core1 = { f, wait: null, irqs: [], irqOff: false, inIrq: 0, flags: 0, t: this.t }; this.name1 = name; this.dead1 = false; this.flags |= FL.SPLIT; }
+  startC1(code) { this.launch1(new Frame(code, null, null)); }
+  end1() { this.dead1 = true; this.f = new Frame(TRAMP, new Map(), null); this.sleepUs(1e15); }
+  swap1() { const c = this.core1; for (const k of PARK) { const v = this[k]; this[k] = c[k]; c[k] = v; } this.onCore1 = !this.onCore1; }
   run(tEnd, stopF = null) {
+    O.ENV.vm = this; if (!this.core1 || stopF) { this.slice(tEnd, stopF); if (!this.core1 || stopF) return; }
+    while (this.t < tEnd && !this.halted && !(this.flags & FL.PAUSE)) {
+      const c = this.core1; if (!c) return this.slice(tEnd); let q = this.t + 20; if (this.flags === FL.WAIT && c.flags === FL.WAIT) q = Math.max(q, Math.min(this.wait.until, c.wait.until, this.sim.nextT)); q = Math.min(q, tEnd);
+      this.slice(q); if (this.halted) return; this.swap1(); try { if (this.t < q) this.slice(q); } finally { this.swap1(); }
+      if (this.dead1) { this.core1 = null; this.dead1 = false; if (this.idle && !(this.sim.hasCallbacks && this.sim.hasCallbacks())) { this.halted = true; if (!this.exitReason) this.exitReason = 'done'; } }
+    }
+  }
+  slice(tEnd, stopF = null) {
     const sim = this.sim; let n = 0;
     outer: while (!this.halted) {
       let f = this.f, code = f.code, ops = code.ops, args = code.args, st = f.stack; const cost = this.cost;
@@ -269,6 +295,7 @@ export class VM {
             case 61 /*UNWJ*/: { let hit = false; while (f.blocks.length > a.depth) { const b = f.blocks.pop(); if (b.kind === 'f') { f.loc[b.tmp] = { r: 'jump', a }; f.pc = b.pc; hit = true; break; } } if (!hit) f.pc = a.pc; break; }
             case 49 /*ITER*/: { const k = st.length - 1, v = st[k]; if (!(v instanceof PyGen)) st[k] = O.getIter(this, v); break; }
             case 50 /*FORIT*/: { const it = f.loc[a[0]]; if (it instanceof PyGen) { if (it.done) f.pc = a[1]; else this.resumeGen(it, null, 'for', a[1]); } else { const v = it.next(); if (v === undefined) f.pc = a[1]; else st.push(v); } break; }
+            case 89 /*YFROM*/: { const v = st.pop(), it = f.loc[a[0]]; if (it instanceof PyGen) { if (it.done) { f.pc = a[1]; st.push(null); } else this.resumeGen(it, v, 'for2', a[1]); } else { const r = it.next(); if (r === undefined) { f.pc = a[1]; st.push(it.val === undefined ? null : it.val); } else st.push(r); } break; }
             case 51 /*UNPACK*/: { const v = st.pop(); const x = v instanceof PyTuple || v instanceof PyList ? v.a : O.toArr(this, v); if (x.length !== a) throw perr('ValueError', x.length > a ? `too many values to unpack (expected ${a})` : `need more than ${x.length} values to unpack`, `Слева переменных: ${a}, а значений справа: ${x.length}.`); for (let i = a - 1; i >= 0; i--) st.push(x[i]); break; }
             case 52 /*UNPACKX*/: { const x = O.toArr(this, st.pop()), [b, e] = a; if (x.length < b + e) throw perr('ValueError', `need more than ${x.length} values to unpack`); for (let i = x.length - 1; i >= x.length - e; i--) st.push(x[i]); st.push(new PyList(x.slice(b, x.length - e))); for (let i = b - 1; i >= 0; i--) st.push(x[i]); break; }
             case 53 /*MKFN*/: { const kd = st.pop().a, d = st.pop().a; const fn = new PyFunc(a[0], f.globals, d, a[1].length ? new Map(a[1].map((k, i) => [k, kd[i]])) : null, a[0].free.map(x => f.loc[x[0]])); st.push(fn); break; }
@@ -279,7 +306,7 @@ export class VM {
             case 59 /*EXCM*/: { const t = st.pop(), e = st.pop(); const ts = t instanceof PyTuple ? t.a : [t]; if (!ts.every(c => c instanceof PyClass)) throw perr('TypeError', 'exception type expected'); st.push(ts.some(c => e.cls.isSub(c))); break; }
             case 60 /*RAISE*/: { if (a === 'none') throw perr('RuntimeError', 'No active exception to reraise', 'raise без исключения пишут внутри except: он повторяет пойманную ошибку.'); if (Array.isArray(a)) throw perr(...a); let e = st.pop(); if (e instanceof PyClass) { e = mkExc(e, []); } if (!O.isExcInst(e)) throw perr('TypeError', 'exceptions must derive from BaseException'); if (a !== true) e.tb = undefined; this.raise(e); break; }
             case 70 /*ASSERT*/: { const m = st.pop(); const er = perr('AssertionError', m === undefined ? undefined : m); throw er; }
-            case 62 /*WENTER*/: { const o = st.pop(); if (o && o.$t) { st.push(o.$t.methods.__enter__ ? o.$t.methods.__enter__(this, o, []) : o); break; } const m = o instanceof PyInst && o.cls.find('__enter__'); if (!m) throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '__enter__'`); this.call(m, [o], null); break; }
+            case 62 /*WENTER*/: { const o = st.pop(); if (o && o.$t) { const r = o.$t.methods.__enter__ ? o.$t.methods.__enter__(this, o, []) : o; if (r !== BLOCK) st.push(r); break; } const m = o instanceof PyInst && o.cls.find('__enter__'); if (!m) throw perr('AttributeError', `'${O.typeName(o)}' object has no attribute '__enter__'`); this.call(m, [o], null); break; }
             case 63 /*WEXIT*/: { const o = f.loc[a[0]], m = f.loc[a[1]]; if (o.$t) { if (o.$t.methods.__exit__) o.$t.methods.__exit__(this, o, []); break; } const x = o.cls.find('__exit__'), ex = m && m.r === 'raise' ? m.exc : null; if (truth(this, this.callSync(x, [o, ex ? ex.cls : null, ex, null])) && ex) f.loc[a[1]] = null; break; }
             case 64 /*IMPORT*/: { const m = this.importModule(a); if (m) { st.push(m); break; } this.loadUser(a); break; }
             case 65 /*FROMI*/: { const m = st.pop(); const v = m.ns.get(a[0]); if (v === undefined) throw perr('ImportError', `can't import name '${a[0]}'`, `В модуле ${a[1]} нет имени ${a[0]}. ${near(a[0], [...m.ns.keys()])}`); st.push(v); break; }
@@ -306,21 +333,21 @@ export class VM {
       } catch (e) {
         if (e instanceof PyErr) { this.raise(e.exc); }
         else if (e instanceof RangeError && /call stack|Invalid array/i.test(e.message)) this.raise(perr('RuntimeError', 'maximum recursion depth exceeded').exc);
-        else throw e;
+        else { if (typeof console !== 'undefined') console.error(e); this.raise(perr('TypeError', `внутренняя ошибка тренажёра: ${e.message}`, 'Скорее всего, функции передано значение неподходящего типа. Проверь аргументы в этой строке.').exc); } // сбой встроенной функции не должен ронять страницу
       }
     }
   }
   uninit(f, a) { const n = f.code.slots[a]; this.sim.notice('uninit' + n + f.code.name, `Переменная ${n} используется раньше, чем получила значение (строка ${this.curLine}). В ней мусор из памяти.`); return f.loc[a] = 536879104; }
   startCpp(prog) {
-    this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0; this.lang = 'cpp'; this.cost = 0.1; this.cprog = prog; this.cg = new Array(prog.G.length).fill(null); this.cio = prog.newIo(); this.f = new Frame(prog.initCode, null, null); return true;
+    this.core1 = null; this.onCore1 = false; this.dead1 = false; this.f = null; this.wait = null; this.irqs = []; this.irqOff = false; this.inIrq = 0; this.flags = 0; this.halted = false; this.idle = false; this.loopOnly = false; this.error = null; this.exitReason = ''; this.syncDepth = 0; this.lang = 'cpp'; this.cost = 0.1; this.cprog = prog; this.cg = new Array(prog.G.length).fill(null); this.cio = prog.newIo(); this.f = new Frame(prog.initCode, null, null); return true;
   }
   pushC(fn, args) { const f = new Frame(fn.code, null, this.f); for (let i = 0; i < args.length; i++) f.loc[i] = args[i]; if (fn.caps) for (const [s, r] of fn.caps) f.loc[s] = r; if (f.d > (this.contest ? 60000 : 400)) throw perr('RuntimeError', 'переполнение стека', 'Функция бесконечно вызывает саму себя.'); this.f = f; }
   ret(f, v) {
-    const p = f.prev; this.f = p; if (f.gen) { f.gen.running = false; f.gen.done = true; const m = f.genMode; if (m.mode === 'for') p.pc = m.target; else if (m.mode === 'next') { if (m.target !== undefined) p.stack.push(m.target); else this.raise(mkExc(EXC.StopIteration, v === null ? [] : [v])); } else p.stack.push(GEN_END); return; }
-    if (f.irq) { f.saved(); return; } if (!p && this.sim.hasCallbacks && this.sim.hasCallbacks()) { this.idle = true; this.f = new Frame(TRAMP, f.globals, null); this.sleepUs(1e15); if (this.onIdle) this.onIdle(); return; } if (!p) { this.halted = true; if (!this.exitReason) this.exitReason = 'done'; return; } if (f.onRet) { v = f.onRet(v); if (v === undefined) return; } p.stack.push(v);
+    const p = f.prev; this.f = p; if (f.gen) { f.gen.running = false; f.gen.done = true; const m = f.genMode; if (m.mode === 'for') p.pc = m.target; else if (m.mode === 'for2') { p.pc = m.target; p.stack.push(v); } else if (m.mode === 'next') { if (m.target !== undefined) p.stack.push(m.target); else this.raise(mkExc(EXC.StopIteration, v === null ? [] : [v])); } else p.stack.push(GEN_END); return; }
+    if (f.irq) { f.saved(); return; } if (!p && this.onCore1) { this.end1(); return; } if (!p && ((this.sim.hasCallbacks && this.sim.hasCallbacks()) || this.core1)) { this.idle = true; this.f = new Frame(TRAMP, f.globals, null); this.sleepUs(1e15); if (this.onIdle) this.onIdle(); return; } if (!p) { this.halted = true; if (!this.exitReason) this.exitReason = 'done'; return; } if (f.onRet) { v = f.onRet(v); if (v === undefined) return; } p.stack.push(v);
   }
   loadUser(name) {
-    const file = name.replace(/\./g, '/') + '.py'; let code; try { code = compilePython(this.files.get(file), file); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; const er = perr('SyntaxError', `${e.message} (${file}, строка ${e.line})`, e.hint); er.exc.tb = [{ file, line: e.line, name: '<module>' }]; throw er; }
+    const file = name.replace(/\./g, '/') + '.py'; let code; try { code = compilePython(this.files.has(file) ? this.files.get(file) : LIBS[file], file); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; const er = perr('SyntaxError', `${e.message} (${file}, строка ${e.line})`, e.hint); er.exc.tb = [{ file, line: e.line, name: '<module>' }]; throw er; }
     const g = new Map([['__name__', name]]), m = new PyModule(name, g); this.modules.set(name, m); const f = new Frame(code, g, this.f); f.onRet = () => m; this.f = f;
   }
   execStr(src, d) { const g = d instanceof PyDict ? new Map(O.toArr(this, d).map(k => [k, d.get(k)])) : d; let code; try { code = compilePython(src, '<string>'); } catch (e) { if (!(e instanceof PySyntaxError)) throw e; throw perr(e.type || 'SyntaxError', `${e.message} (строка ${e.line})`, e.hint); } const f = new Frame(code, g || this.f.globals, this.f); f.onRet = () => { if (d instanceof PyDict) g.forEach((v, k) => d.set(k, v)); return null; }; this.f = f; return BLOCK; }

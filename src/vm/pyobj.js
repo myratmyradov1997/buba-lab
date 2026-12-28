@@ -37,7 +37,7 @@ export class PyErr extends Error { constructor(exc) { super('py'); this.exc = ex
 // ---- исключения
 export const EXC = {};
 function mk(name, base) { EXC[name] = new PyClass(name, base ? [EXC[base]] : [], new Map()); EXC[name].isExc = true; }
-mk('BaseException'); mk('Exception', 'BaseException'); mk('KeyboardInterrupt', 'BaseException'); mk('SystemExit', 'BaseException'); mk('GeneratorExit', 'BaseException');
+mk('BaseException'); mk('Exception', 'BaseException'); mk('KeyboardInterrupt', 'BaseException'); mk('SystemExit', 'BaseException'); mk('GeneratorExit', 'BaseException'); mk('StopAsyncIteration', 'Exception');
 for (const [n, b] of [['StopIteration', 'Exception'], ['ArithmeticError', 'Exception'], ['ZeroDivisionError', 'ArithmeticError'], ['OverflowError', 'ArithmeticError'], ['LookupError', 'Exception'], ['IndexError', 'LookupError'], ['KeyError', 'LookupError'], ['TypeError', 'Exception'], ['ValueError', 'Exception'], ['UnicodeError', 'ValueError'], ['NameError', 'Exception'], ['AttributeError', 'Exception'], ['RuntimeError', 'Exception'], ['NotImplementedError', 'RuntimeError'], ['OSError', 'Exception'], ['ImportError', 'Exception'], ['MemoryError', 'Exception'], ['AssertionError', 'Exception'], ['SyntaxError', 'Exception'], ['IndentationError', 'SyntaxError'], ['EOFError', 'Exception']]) mk(n, b);
 export function mkExc(cls, args) { const e = new PyInst(cls); e.args = args; return e; }
 export function perr(name, msg, hint) { const e = mkExc(EXC[name], msg === undefined ? [] : [msg]); e.hint = hint; return new PyErr(e); }
@@ -67,12 +67,14 @@ export function int(v, what) {
 }
 
 // ---- словари и множества
-export function hkey(v) {
+export const ENV = { vm: null }; // работающая машина: нужна, чтобы вызвать __hash__ и __eq__ из словаря
+export function hkey(v, m) {
   switch (typeof v) { case 'string': return 's' + v; case 'number': return v; case 'boolean': return v ? 1 : 0; case 'bigint': return 'b' + v; }
   if (v === null) return 'N'; if (v instanceof PyFloat) return Number.isInteger(v.v) ? v.v : 'f' + v.v;
   if (v instanceof PyTuple) return 't(' + v.a.map(x => { const k = hkey(x); return typeof k === 'object' ? 'o' + oid(k) : typeof k + k; }).join(',') + ')';
   if (v instanceof PyBytes && !v.mut) return 'y' + v.b.join(',');
   if (v instanceof PyList || v instanceof PyDict || v instanceof PySet || v instanceof PyBytes) throw perr('TypeError', `unsupported type for __hash__: '${typeName(v)}'`, 'Ключом словаря может быть число, строка или кортеж, но не список.');
+  if (m && ENV.vm && v instanceof PyInst && v.cls.find('__eq__')) { const h = phash(v); for (const k of Map.prototype.keys.call(m)) if (k !== v && k instanceof PyInst && phash(k) === h && eq(ENV.vm, v, k)) return k; }
   return v;
 }
 let oidN = 0; const oids = new WeakMap(); export const oid = o => { let i = oids.get(o); if (!i) oids.set(o, i = ++oidN); return i; };
@@ -82,7 +84,7 @@ const bhash = b => { let h = 5381; for (const c of b) h = (h * 33 ^ c) & 0xff; r
 const fhash = v => Number.isFinite(v) ? small(Math.max(-2147483648, Math.min(2147483647, Math.trunc(v)))) : 0; // порт rp2 берёт целую часть
 export function phash(k) {
   switch (typeof k) { case 'string': { let h = HS.get(k); if (h === undefined) { h = bhash(ENC.encode(k)); if (HS.size < 4000) HS.set(k, h); } return h; } case 'boolean': return +k; case 'number': case 'bigint': return Number(BigInt.asIntN(31, BigInt(k))); }
-  if (k === null) return 6; if (k instanceof PyFloat) return fhash(k.v); if (k instanceof PyBytes) return bhash(k.b); if (k instanceof PyTuple) return small(k.a.reduce((s, x) => s + phash(x) | 0, 0x10037a10)); return 0x20010000 + oid(k) * 16;
+  if (k === null) return 6; if (k instanceof PyFloat) return fhash(k.v); if (k instanceof PyBytes) return bhash(k.b); if (k instanceof PyTuple) return small(k.a.reduce((s, x) => s + phash(x) | 0, 0x10037a10)); if (ENV.vm && k instanceof PyInst) { const f = k.cls.find('__hash__'); if (f) return small(int(ENV.vm.callSync(f, [k]))); } return 0x20010000 + oid(k) * 16;
 }
 class HMap extends Map {
   constructor(n = 0, ord = FP.dbl) { super(); this.s = ord ? null : new Array(n); this.q = ord ? null : new Map(); }
@@ -100,12 +102,12 @@ export class PyView { constructor(d, k) { this.d = d; this.k = k; } } // dict.it
 const VIEW = { items: e => new PyTuple([e[0], e[1]]), keys: e => e[0], values: e => e[1] };
 export class PyDict {
   constructor(n, ord) { this.m = new HMap(n, FP.dbl || ord); this.ord = !!ord; }
-  get(k) { const e = this.m.get(hkey(k)); return e ? e[1] : undefined; }
-  set(k, v) { const h = hkey(k), e = this.m.get(h); if (e) e[1] = v; else this.m.put(h, [k, v], k); }
-  has(k) { return this.m.has(hkey(k)); } del(k) { return this.m.delete(hkey(k)); }
+  get(k) { const e = this.m.get(hkey(k, this.m)); return e ? e[1] : undefined; }
+  set(k, v) { const h = hkey(k, this.m), e = this.m.get(h); if (e) e[1] = v; else this.m.put(h, [k, v], k); }
+  has(k) { return this.m.has(hkey(k, this.m)); } del(k) { return this.m.delete(hkey(k, this.m)); }
   get size() { return this.m.size; }
 }
-export class PySet { constructor(items = [], n = 0, fz = false) { this.m = new HMap(n); this.fz = fz; for (const i of items) this.add(i); } add(v) { const h = hkey(v); if (!this.m.has(h)) this.m.put(h, v, v); } copy() { const r = new PySet([], 0, this.fz); r.m = this.m.clone(); return r; } has(v) { return this.m.has(hkey(v)); } del(v) { return this.m.delete(hkey(v)); } get size() { return this.m.size; } }
+export class PySet { constructor(items = [], n = 0, fz = false) { this.m = new HMap(n); this.fz = fz; for (const i of items) this.add(i); } add(v) { const h = hkey(v, this.m); if (!this.m.has(h)) this.m.put(h, v, v); } copy() { const r = new PySet([], 0, this.fz); r.m = this.m.clone(); return r; } has(v) { return this.m.has(hkey(v, this.m)); } del(v) { return this.m.delete(hkey(v, this.m)); } get size() { return this.m.size; } }
 
 export const setOp = {
   '|': (a, it) => { const r = a.copy(); for (const x of it) r.add(x); return r; }, '-': (a, it) => { const r = a.copy(); for (const x of it) r.del(x); return r; },
@@ -254,7 +256,7 @@ export function getIter(vm, v) {
   if (v && v.$t && v.$t.iter) return v.$t.iter(vm, v);
   throw perr('TypeError', `'${typeName(v)}' object isn't iterable`, isInt(v) ? 'Чтобы повторить что-то n раз, пиши: for i in range(n):' : v === null ? 'Значение None нельзя перебрать в цикле.' : '');
 }
-function instIter(vm, v) { const nx = v.cls.find('__next__'); return new PyIter(() => { try { return vm.callSync(nx, [v]); } catch (e) { if (e instanceof PyErr && e.exc.cls.isSub(EXC.StopIteration)) return undefined; throw e; } }); }
+function instIter(vm, v) { const nx = v.cls.find('__next__'); const it = new PyIter(() => { try { return vm.callSync(nx, [v]); } catch (e) { if (e instanceof PyErr && e.exc.cls.isSub(EXC.StopIteration)) { it.val = e.exc.args && e.exc.args.length ? e.exc.args[0] : null; return undefined; } throw e; } }); return it; }
 export function toArr(vm, v) {
   if (v instanceof PyList || v instanceof PyTuple) return v.a.slice();
   const it = getIter(vm, v), r = []; for (let x; (x = it.next()) !== undefined;) { r.push(x); if (r.length > 2e6) throw perr('MemoryError', 'memory allocation failed'); } return r;
@@ -289,13 +291,13 @@ export function str(vm, v, r = false) {
   if (v instanceof PyClass) return `<class '${v.name}'>`; if (v instanceof PyType || v instanceof NType) return `<class '${v.name}'>`; if (v instanceof PyModule) return `<module '${v.name}'>`; if (v instanceof PyGen) return `<generator object>`;
   if (v instanceof PyInst) {
     let m = (!r && v.cls.find('__str__')) || v.cls.find('__repr__') || (r ? null : null); if (m) return str(vm, vm.callSync(m, [v]));
-    if (isExcInst(v)) { const a = v.args || []; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (FP.dbl && v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : v.cls.isSub(EXC.OSError) && ERRNO[a[0]] ? `[Errno ${a[0]}] ${ERRNO[a[0]]}` : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }
+    if (isExcInst(v)) { const a = v.args || []; if (!r && !FP.dbl && v.cls === EXC.OSError && a.length === 2 && ERRNO[a[0]]) return `[Errno ${a[0]}] ${ERRNO[a[0]]}: ${str(vm, a[1])}`; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (FP.dbl && v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : v.cls.isSub(EXC.OSError) && ERRNO[a[0]] ? `[Errno ${a[0]}] ${ERRNO[a[0]]}` : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }
     if (pyNat(v)) return r ? repr(vm, v.nat) : str(vm, v.nat);
     return `<${v.cls.name} object at 20001${(0x100 + oid(v) * 16).toString(16)}>`;
   }
   if (v.$t) return v.$t.str ? v.$t.str(v) : `<${v.$t.name}>`; return String(v);
 }
-const ERRNO = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 9: 'EBADF', 11: 'EAGAIN', 12: 'ENOMEM', 13: 'EACCES', 17: 'EEXIST', 19: 'ENODEV', 21: 'EISDIR', 22: 'EINVAL', 95: 'EOPNOTSUPP', 98: 'EADDRINUSE', 103: 'ECONNABORTED', 104: 'ECONNRESET', 105: 'ENOBUFS', 107: 'ENOTCONN', 110: 'ETIMEDOUT', 111: 'ECONNREFUSED', 113: 'EHOSTUNREACH', 114: 'EALREADY', 115: 'EINPROGRESS' };
+export const ERRNO = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 9: 'EBADF', 11: 'EAGAIN', 12: 'ENOMEM', 13: 'EACCES', 17: 'EEXIST', 19: 'ENODEV', 21: 'EISDIR', 22: 'EINVAL', 95: 'EOPNOTSUPP', 98: 'EADDRINUSE', 103: 'ECONNABORTED', 104: 'ECONNRESET', 105: 'ENOBUFS', 107: 'ENOTCONN', 110: 'ETIMEDOUT', 111: 'ECONNREFUSED', 113: 'EHOSTUNREACH', 114: 'EALREADY', 115: 'EINPROGRESS' };
 // форматирование по спецификации (f-строки, format)
 export function fmtSpec(vm, v, spec) {
   if (!spec) return str(vm, v);

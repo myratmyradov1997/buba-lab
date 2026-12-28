@@ -5,7 +5,7 @@ import { BINOPS, CMPOPS, UNOPS, FP, PyFloat, PyBytes } from './pyobj.js';
 export const OP = {}; let opN = 0;
 for (const n of ['LINE', 'CONST', 'LOADF', 'STOREF', 'DELF', 'LOADC', 'STOREC', 'LOADG', 'STOREG', 'DELG', 'LOADN', 'STOREN', 'POP', 'DUP', 'DUP2', 'ROT2', 'ROT3', 'BIN', 'IBIN', 'UN', 'NOT', 'CMP', 'JMP', 'JF', 'JT', 'JFK', 'JTK', 'ATTR', 'SATTR', 'DATTR', 'INDEX', 'SINDEX', 'DINDEX', 'TUPLE', 'LIST', 'SET', 'DICT', 'LAPPEND', 'LEXTEND', 'SADD', 'DSET', 'DUPD', 'L2T', 'SLICE', 'CALL', 'CALLK', 'CALLX', 'CALLM', 'RET', 'ITER', 'FORIT', 'UNPACK', 'UNPACKX', 'MKFN', 'MKCLASS', 'TRYE', 'TRYF', 'POPB', 'ENDF', 'EXCM', 'RAISE', 'UNWJ', 'WENTER', 'WEXIT', 'IMPORT', 'FROMI', 'STARI', 'YIELD', 'FMT', 'JOIN', 'ASSERT', 'CELL', 'DEFINE',
   // операции C++
-  'JMPT', 'CLOAD', 'CSTORE', 'CCALL', 'CCALLP', 'CRET', 'CFN2', 'CFN1', 'CFN3', 'CNEW', 'CGLOAD', 'CGSTORE', 'CDUPX', 'CSWITCH', 'CREF', 'CCHK']) OP[n] = opN++;
+  'JMPT', 'CLOAD', 'CSTORE', 'CCALL', 'CCALLP', 'CRET', 'CFN2', 'CFN1', 'CFN3', 'CNEW', 'CGLOAD', 'CGSTORE', 'CDUPX', 'CSWITCH', 'CREF', 'CCHK', 'YFROM']) OP[n] = opN++;
 
 export class Code {
   constructor(name, file) { this.name = name; this.file = file; this.ops = []; this.args = []; this.lines = []; this.slots = []; this.params = []; this.npos = 0; this.varIdx = -1; this.kwIdx = -1; this.cells = []; this.free = []; this.isGen = false; this.isClass = false; this.isModule = false; }
@@ -169,7 +169,7 @@ export class Compiler {
     code.params = params.map(p => ({ name: p.name, kind: p.kind })); code.varIdx = params.findIndex(p => p.kind === 'var'); code.kwIdx = params.findIndex(p => p.kind === 'kw'); code.kwonlyDefs = kwd.map(p => p.name); code.simple = params.every(p => p.kind === 'pos');
     const set = new Set(), gl = new Set(), nl = new Set(); if (!isLambda) assigned(body, set, gl, nl); gl.forEach(n => S.globals.add(n)); nl.forEach(n => S.nonlocals.add(n));
     set.forEach(n => { if (!gl.has(n) && !nl.has(n)) S.slot(n); }); const un = usedInNested(body); S.locals.forEach((i, n) => { if (un.has(n)) S.cellNames.add(n); });
-    code.cells = [...S.cellNames].map(n => S.locals.get(n)); code.isGen = !isLambda && hasYield(body);
+    code.cells = [...S.cellNames].map(n => S.locals.get(n)); code.isGen = !!node.async || hasYield(body);
     const outer = this.s, ol = this.line; this.s = S; if (isLambda) { this.expr(body); this.emit(OP.RET); } else { this.body(body); this.emit(OP.CONST, null); this.emit(OP.RET); } this.s = outer; this.line = ol; this.emit(OP.MKFN, [code, kwd.map(p => p.name)]);
   }
   cls(s) {
@@ -177,7 +177,7 @@ export class Compiler {
     const outer = this.s; this.s = S; this.body(s.body); this.emit(OP.CONST, null); this.emit(OP.RET); this.s = outer; this.line = s.l; this.emit(OP.MKCLASS, code);
   }
   comp(e) { // генераторы списков как вложенные функции
-    const kind = e.t; const code = new Code({ ListComp: '<listcomp>', SetComp: '<setcomp>', DictComp: '<dictcomp>', GenExp: '<genexpr>' }[kind], this.file); const S = new Scope('fn', this.s, code); S.slot('.it'); code.npos = 1; code.params = [{ name: '.it', kind: 'pos' }]; code.simple = true; code.comp = true;
+    const kind = e.t; const code = new Code({ ListComp: '<listcomp>', SetComp: '<setcomp>', DictComp: '<dictcomp>', GenExp: '<genexpr>' }[kind], this.file); const S = new Scope('fn', this.s, code); S.comp = true; S.slot('.it'); code.npos = 1; code.params = [{ name: '.it', kind: 'pos' }]; code.simple = true; code.comp = true;
     const set = new Set(); assigned(e.gens.map(g => ({ t: 'For', target: g.target, iter: { t: 'Const' }, body: [], orelse: [] })), set, new Set(), new Set()); set.forEach(n => S.slot(n)); const un = usedInNested([e.elt, e.key, e.val, e.gens.map(g => g.ifs), e.gens.slice(1).map(g => g.iter)]); S.locals.forEach((i, n) => { if (un.has(n)) S.cellNames.add(n); }); code.cells = [...S.cellNames].map(n => S.locals.get(n)); code.isGen = kind === 'GenExp';
     const outer = this.s, first = e.gens[0].iter; this.emit(OP.TUPLE, 0); this.emit(OP.TUPLE, 0); this.s = S; const acc = kind === 'GenExp' ? -1 : S.tmp(); if (acc >= 0) { this.emit(kind === 'ListComp' ? OP.LIST : kind === 'SetComp' ? OP.SET : OP.DICT, 0); this.emit(OP.STOREF, acc); }
     const go = i => {
@@ -208,7 +208,7 @@ export class Compiler {
       case 'ListComp': case 'SetComp': case 'DictComp': case 'GenExp': this.comp(e); break; case 'Lambda': this.fn(e, '<lambda>', e.params, e.body, true); break;
       case 'FStr': for (const p of e.parts) { if (typeof p === 'string') this.emit(OP.CONST, p); else { this.expr(p.e); p.spec ? this.expr(p.spec) : this.emit(OP.CONST, ''); this.emit(OP.FMT, p.conv); } } this.emit(OP.JOIN, e.parts.length); break;
       case 'Call': this.call(e); break; case 'Yield': if (this.s.kind !== 'fn') this.err('yield стоит вне функции'); e.e ? this.expr(e.e) : this.emit(OP.CONST, null); this.emit(OP.YIELD); break;
-      case 'YieldFrom': { const it = this.s.tmp(); this.expr(e.e); this.emit(OP.ITER); this.emit(OP.STOREF, it); const top = this.here(), f = this.emit(OP.FORIT, [it, 0]); this.emit(OP.YIELD); this.emit(OP.POP); this.emit(OP.JMP, top); this.s.code.args[f] = [it, this.here()]; this.emit(OP.CONST, null); break; }
+      case 'YieldFrom': { if (e.aw && this.s.comp) this.err('await внутри [… for …] плата не понимает', e.l, 'Собери список обычным циклом for.'); if (this.s.kind !== 'fn') this.err('yield from и await работают только внутри функции', e.l); const it = this.s.tmp(); this.expr(e.e); this.emit(OP.ITER); this.emit(OP.STOREF, it); this.emit(OP.CONST, null); const top = this.here(), f = this.emit(OP.YFROM, [it, 0]); this.emit(OP.YIELD); this.emit(OP.JMP, top); this.s.code.args[f] = [it, this.here()]; break; }
       case 'Star': this.err('звёздочка стоит не на месте', e.l); break; case 'Slice': this.sub(e); break; default: this.err('неизвестное выражение ' + e.t);
     }
     this.line = l0;

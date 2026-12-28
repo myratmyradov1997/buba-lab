@@ -1,2 +1,3 @@
-import fs from 'fs'; import { Session } from '../../src/vm/session.js'; import { makeConfig } from '../../src/sim/robot.js';
+import fs from 'fs'; import { Session } from '../../src/vm/session.js'; import { makeConfig } from '../../src/sim/robot.js'; import { FP } from '../../src/vm/pyobj.js';
+FP.dbl = true; // режим задач на тестах: язык как в обычном Python; MicroPython сверяет tests/chip/lang.mjs
 const s = new Session({ field:{w:1000,h:1000,items:[]}, cfg: makeConfig('practicum'), files:{'main.py':fs.readFileSync(process.argv[2],'utf8')}}); try{ s.start(); s.run(+(process.argv[3]||2000)); } catch(e){ console.log('CRASH', e.stack); } process.stdout.write(s.lines.map(x=>(x[0]=='out'?'':'['+x[0]+']')+x[1]).join(''));
