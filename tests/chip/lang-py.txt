@@ -1,0 +1,493 @@
+1/3
+2/3
+0.1+0.2
+1e10
+1e16
+123456.789
+1234567.0
+0.0001
+0.00001
+1e-7
+100.0
+-0.0
+3.14159265
+2.5e-3
+1e38*10
+float('nan')
+16777217.0
+65535/3.3
+7//2
+-7//2
+7%3
+-7%3
+7.5//2
+-7.5%2
+2**10
+2**0.5
+2**-1
+10**18
+1<<40
+~5
+-1>>1
+0xff ^ 0x0f
+round(2.5)
+round(3.5)
+round(-2.5)
+round(2.675, 2)
+round(1234.5678, 1)
+int(3.99)
+int(-3.99)
+int('42')
+int('ff', 16)
+float('2.50')
+str(1.0)
+repr('a\n')
+abs(-3.5)
+min(3, 1.5)
+max([1, 5, 2])
+sum([0.1]*3)
+divmod(17, 5)
+divmod(-17, 5)
+pow(2, 5)
+bool(0.0)
+'%d' % 3.7
+'%5.1f|%-5d|%05d' % (2.25, 7, 42)
+'%.2f' % 2.675
+'%.3f' % 0.0005
+'%.0f' % 0.5
+'%.0f' % 1.5
+'%x %X %o' % (255, 255, 8)
+'%s %r' % ('a', 'a')
+'%e' % 12345.678
+'%g' % 0.00001234
+'{:.1f}'.format(2.25)
+'{:.2f}'.format(0.125)
+'{:>6}|{:<6}|{:^6}'.format('ab', 'ab', 'ab')
+'{:6d}|{:<6d}|{:06d}'.format(42, 42, -42)
+'{:+d} {:+.1f}'.format(5, -2.0)
+'{:x} {:b} {:#x}'.format(255, 5, 255)
+'{:,}'.format(1234567)
+'{:e}'.format(1234.5)
+'{:g}'.format(1234567.0)
+'{:g}'.format(0.5)
+'{:5.1f}%'.format(99.95)
+'{0} {1} {0}'.format(1, 2)
+'{a}'.format(a=3)
+f"{3.14159:.3f}"
+f"{7:3d}"
+f"{1/3}"
+f"{'x':>4}"
+f"{2**20:_}"
+[1.0, 2.5, None, True, 'x']
+(1,)
+()
+{'a': 1.5}
+{1}
+[0.1, 1e-5]
+bytes([1, 65, 200])
+b'ab' + b'c'
+bytearray(3)
+'abc'[::-1]
+'abc'[1:]
+'a,b,,c'.split(',')
+' a  b '.split()
+' x '.strip()
+'-'.join(['a', 'b'])
+'abc'.find('c')
+'abcabc'.replace('b', 'X', 1)
+'abc'.upper()
+'Abc'.startswith('A')
+'a' * 3
+'b' in 'abc'
+'abc'.count('b')
+ord('A')
+chr(97)
+'%c' % 65
+'12'.isdigit()
+'привет'[0]
+len('привет')
+'я'.encode()
+sorted([3, 1, 2], reverse=True)
+sorted(['b', 'A', 'a'])
+list(range(5, 0, -2))
+list(zip([1, 2], 'ab'))
+list(enumerate('ab'))
+list(map(str, [1, 2]))
+[x*x for x in range(4) if x % 2]
+{k: v for k, v in [(1, 2)]}
+any([0, 1])
+all([])
+1 < 2 < 3
+None is None
+1 == 1.0
+'a' < 'b'
+[1, 2] < [1, 3]
+not 0
+0 or 'x'
+1 and 2
+type(1)
+type(1.5)
+isinstance(True, int)
+hex(255)
+bin(5)
+oct(8)
+-5 // 3
+5.0 // 0.3
+1e3
+1.5e300
+int(1e10)
+123456789 * 987654321
+0.1 * 3
+1 / 7 * 7
+math.sqrt(2)
+math.pi
+math.sin(1)
+math.atan2(1, -1)
+math.degrees(1)
+math.radians(90)
+math.floor(-1.5)
+math.ceil(1.2)
+math.hypot(3, 4) if hasattr(math, 'hypot') else 'нет'
+math.exp(1)
+math.log(10)
+math.log10(1000)
+math.fabs(-2)
+math.trunc(2.7)
+math.fmod(-7, 3)
+math.pow(2, 0.5)
+math.isclose(0.1 + 0.2, 0.3)
+f"{1/3:8}"
+f"{1234567.891:,.2f}"
+f"{-0.5:+.2f}|{0.5: .1f}|{-3.5:08.2f}"
+'{:.3g}'.format(0.00012345)
+'{:.0e}'.format(150.0)
+'{:10.3e}|{:<10.2f}|{:^10.1f}'.format(1234.5, 2.5, 2.25)
+'{:.1%}'.format(0.1234)
+'%.10f' % 0.1
+'%.8g' % 3.14159265
+'%5s|%-5s|%.1s' % ('ab', 'cd', 'ef')
+'%+d % d' % (5, 6)
+'%i' % 7.9
+'%%'
+1e38
+1.17e-38
+123456789.0
+9999999.0
+0.1*3
+1.1+2.2
+100/7
+22/7
+1000000.0
+12345678.0
+0.05
+0.001
+0.15
+0.7
+0.29*100
+57.3
+340/2
+58.0
+1023/1024
+3.3/65535*30000
+27 - (0.706 - 0.7)/0.001721
+round(0.5)
+round(1.5)
+round(7.25, 1)
+round(0.15, 1)
+round(1.005, 2)
+round(12345, -2)
+round(-0.5)
+round(99.995, 2)
+float('1e3')
+float(' -7.25 ')
+float('.5')
+float('inf')
+float('1_000.5')
+math.degrees(math.pi)
+math.radians(45)
+math.sin(math.pi)
+math.cos(0.5)
+math.tan(1)
+math.atan(1)
+math.asin(1)
+math.acos(0.5)
+math.log2(8)
+math.trunc(-1.7)
+math.modf(2.75)
+math.e
+math.exp(2)
+math.sqrt(3)
+math.pow(10, -2)
+0.1 + 0.2 == 0.3
+1/3*3 == 1
+(1, 2, 3)[1:]
+[1, 2, 3][::-1]
+[1, 2, 3, 4][::2]
+(1, 2, 3)[::-1]
+b'abc'[::-1]
+'abc'[::2]
+'привет'[1:3]
+'abc'[-1]
+'abc'[5:]
+sorted([(1, 'b'), (0, 'c'), (1, 'a'), (0, 'a'), (1, 'c'), (0, 'b')], key=lambda x: x[0])
+sorted(['bb', 'a', 'cc', 'd', 'aa', 'e', 'ff'], key=len)
+sorted(['bb', 'a', 'cc', 'd', 'aa', 'e'], key=len, reverse=True)
+sorted([5, 3, 9, 1, 7, 3, 2])
+min([3, 1, 2], key=lambda x: -x)
+max('abc', 'abd')
+sum([1, 2, 3], 10)
+sum([0.5, 0.25])
+str(None)
+str([1, 'a', 2.5])
+repr("it's")
+repr('\t"')
+str(b'\x00a\xff')
+{'b': 1, 'a': 2}
+{'a': 1, 'b': 2}.items()
+{'a': 1}.get('b')
+list({'a': 1, 'b': 2})
+'a' in {'a': 1}
+set([3, 1, 2])
+{1, 2} | {3}
+{1, 2} & {2}
+frozenset([1])
+range(5)
+range(1, 10, 3)
+type(1.0)
+type('a')
+type([])
+type(None)
+type(True)
+type(f)
+isinstance(1.0, float)
+isinstance('a', (int, str))
+bool([])
+int(True)
+True + True
+1 if [] else 2
+5 // 0.3
+-5 // 2
+5 % -3
+-5.5 % 2
+divmod(7.5, 2)
+0x1F
+0b101
+1_000
+int(2.9999999)
+2**31
+2**64
+-2**63
+10**20 // 7
+(10**20) % 7
+1 << 70
+~0
+5 & 3 | 8
+bin(10)
+hex(-1)
+(258).to_bytes(2, 'big')
+int.from_bytes(b'\x01\x02', 'big')
+'%s' % None
+'%s' % [1.5]
+'%s %s' % (1, 2.0)
+str((1.0,))
+'a\tb'
+'A' + 'b' * 2
+'hello world'.title() if hasattr(str, 'title') else 'нет'
+'Hello'.swapcase() if hasattr(str, 'swapcase') else 'нет'
+'a-b-c'.rsplit('-', 1)
+'a-b-c'.split('-', 1)
+'abc'.center(7) + '.'
+'a=1'.partition('=')
+'xxabcxx'.strip('x')
+'xxabc'.lstrip('x')
+'abcxx'.rstrip('x')
+'abc'.index('c')
+'abcb'.rfind('b')
+'abc'.endswith('bc')
+'a1'.isalpha()
+'ab'.isalpha()
+' '.isspace()
+'ab'.islower()
+'line1\nline2'.splitlines() if hasattr(str, 'splitlines') else 'нет'
+'{:s}|{:5s}|{:>5s}'.format('a', 'b', 'c')
+'{!r}'.format('a')
+'{:c}'.format(65)
+'{:o}'.format(8)
+'{:X}'.format(255)
+'{:08b}'.format(5)
+'{:#b}'.format(5)
+'{:+}'.format(5)
+'{:<5}|{:>5}|{:^5}|{:=5}'.format(1, 2, 3, -4)
+'{:*^9}'.format('ab')
+'{:.2f}'.format(3)
+'{:d}'.format(True)
+str(True)
+[None] * 2
+[[0] * 2] * 2
+list('abc')
+tuple([1, 2])
+dict([(1, 2)])
+dict(a=1)
+list(reversed([1, 2, 3]))
+list(filter(None, [0, 1, 2]))
+[1, 2, 3].index(2)
+[1, 2] + [3]
+[1, 2] * 2
+(1, 2) + (3,)
+hash(1)
+id(1) == id(1)
+callable(len)
+abs(-5)
+abs(-2**40)
+pow(2, 10, 7)
+all([1, 0])
+any([])
+len({1: 2})
+ord('я')
+chr(1071)
+'я'.encode('utf-8')
+bytes('ab', 'utf-8')
+bytearray(b'ab')
+b'ab'[0]
+b'ab'.decode()
+bytes(2)
+list(b'ab')
+b'\x41'
+memoryview(b'ab')[0]
+(lambda *a, **k: (a, k))(1, b=2)
+(lambda a, b=2: a + b)(1)
+1 / 0
+1 % 0
+int("a")
+int("")
+float("x")
+[1][5]
+{}["k"]
+nope
+"a" + 1
+1 + "a"
+None + 1
+len(5)
+"abc".foo
+[].pop()
+int(None)
+(1, 2)[2]
+math.sqrt(-1)
+sorted([1, "a"])
+max([])
+"%d" % "a"
+"{} {}".format(1)
+f()
+f(1, 2)
+open("no.txt")
+5()
+next(iter([]))
+chr(-1)
+[1, 2].index(5)
+1 << -1
+bytes([300])
+1 / 0.0
+5 // 0
+5.0 % 0
+math.log(0)
+math.asin(2)
+int("1.5")
+int(float("inf"))
+int(float("nan"))
+[1, 2]["a"]
+"abc"[1.0]
+{}[[1]]
+"abc"[5]
+None.foo
+None[0]
+(5)[0]
+"a" < 1
+[1] + (2,)
+"a" * "b"
+-"a"
+~1.5
+1.5 & 1
+math.foo
+[].foo
+f(b=1)
+f(1, a=2)
+f(1, 2, 3)
+g()
+g(1)
+g(a=1)
+h()
+"abc".index("z")
+[1].remove(5)
+{1}.remove(5)
+{}.pop("a")
+ord("ab")
+ord(1)
+sum(["a"])
+sum(5)
+len(None)
+list(5)
+int([])
+float(None)
+float([])
+abs("a")
+round("a")
+range(1.5)
+range(0, 5, 0)
+max(1)
+min()
+"%d" % 1.5
+"%d %d" % 1
+"%d" % (1, 2)
+"%f" % "a"
+"%z" % 1
+"{:d}".format(1.5)
+"{:d}".format("a")
+"{:f}".format("a")
+"{x}".format()
+"{".format()
+"".join([1])
+"a".join(5)
+1 in 5
+1 in "abc"
+isinstance(1, 1)
+chr("a")
+chr(1.5)
+time.sleep("1")
+time.sleep(-1)
+time.sleep_ms(1.5)
+__import__("nope")
+raise_()
+raise2()
+raise3()
+assert_()
+unpack2()
+unpack3()
+local_()
+rec()
+bytearray(2)[5]
+b"ab"[5]
+(1, 2, 3).foo
+next(5)
+iter(5)
+open("a.txt", "q")
+int("12a", 10)
+int("9", 8)
+int(1, 2)
+1()
+len()
+len(1, 2)
+print(1, foo=2)
+str.foo
+Cls().zz
+Cls.zz
+Cls(1)
+Cls() + 1
+Cls() < 1
+len(Cls())
+Cls()()
+Cls()[0]
+machine.Pin(99)
+machine.Pin("x")
+machine.ADC(5)
+machine.PWM(5)
+machine.Pin(6).foo

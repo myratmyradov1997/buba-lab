@@ -1,5 +1,6 @@
 // Токенизатор и парсер Python (подмножество, соответствующее MicroPython).
 // Результат — AST из простых объектов {t: тип, l: строка, ...}.
+import { FP } from './pyobj.js'; import { parse } from './mpfloat.js';
 
 export class PySyntaxError extends Error {
   constructor(msg, line, col, hint) { super(msg); this.line = line; this.col = col; this.hint = hint || ''; }
@@ -55,7 +56,7 @@ export function tokenize(src, startLine = 1) {
       if (i < n && isIdStart(src[i]) && !(src[i] === 'j')) err(`имя не может начинаться с цифры: «${s + /^[\w\u0080-\uffff]*/.exec(src.slice(i))[0]}»`);
       s = s.replace(/_/g, '');
       if (/^0[xXbBoO]/.test(s)) push('INT', s.length > 14 ? BigInt(s) : Number(s), col);
-      else if (/[.eE]/.test(s)) push('FLOAT', parseFloat(s), col);
+      else if (/[.eE]/.test(s)) push('FLOAT', FP.dbl ? parseFloat(s) : parse(s), col);
       else {
         if (/^0\d/.test(s) && !/^0+$/.test(s)) err('целое число не может начинаться с нуля', 'Для восьмеричных чисел пиши 0o17, для двоичных 0b101.');
         push('INT', s.length > 15 ? BigInt(s) : Number(s), col);

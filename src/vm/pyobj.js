@@ -2,6 +2,7 @@
 // int — JS number (или BigInt, если велико), float — PyFloat (одинарная точность, как на Pico),
 // bool — true/false, None — null, str — JS string.
 
+import { format as mpFloat, REPR } from './mpfloat.js';
 export const FP = { dbl: false }; // dbl: двойная точность для задач с проверкой на тестах
 export class PyFloat { constructor(v) { this.v = FP.dbl ? v : Math.fround(v); } }
 export class PyList { constructor(a) { this.a = a; } }
@@ -231,6 +232,7 @@ export function toArr(vm, v) {
 export function fmtG(v, p = 7) {
   if (Number.isNaN(v)) return 'nan'; if (!Number.isFinite(v)) return v > 0 ? 'inf' : '-inf'; if (v === 0) return Object.is(v, -0) ? '-0.0' : '0.0';
   if (FP.dbl && p === 7) { const t = String(v), x = Math.abs(v); if (x >= 1e16 || x < 1e-4) { let [m, q] = v.toExponential().split('e'); return m + 'e' + q[0] + q.slice(1).padStart(2, '0'); } return t.includes('.') ? t : t + '.0'; }
+  if (!FP.dbl) { const t = mpFloat(v, 'g', p === 7 ? REPR : p); return /[.en]/.test(t) ? t : t + '.0'; }
   let s = v.toPrecision(p); const e = Math.floor(Math.log10(Math.abs(Number(s))));
   if (e < -4 || e >= p + 9) { s = Number(s).toExponential(); let [m, x] = s.split('e'); const sg = x[0]; x = x.slice(1).padStart(2, '0'); return m + 'e' + sg + x; }
   s = String(Number(s)); if (s.includes('e')) s = Number(s).toFixed(10).replace(/0+$/, ''); return s.includes('.') ? s : s + '.0';
@@ -254,11 +256,12 @@ export function str(vm, v, r = false) {
   if (v instanceof PyClass) return `<class '${v.name}'>`; if (v instanceof PyType || v instanceof NType) return `<class '${v.name}'>`; if (v instanceof PyModule) return `<module '${v.name}'>`; if (v instanceof PyGen) return `<generator object>`;
   if (v instanceof PyInst) {
     let m = (!r && v.cls.find('__str__')) || v.cls.find('__repr__') || (r ? null : null); if (m) return str(vm, vm.callSync(m, [v]));
-    if (isExcInst(v)) { const a = v.args || []; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }
+    if (isExcInst(v)) { const a = v.args || []; if (r) return v.cls.name + '(' + a.map(x => repr(vm, x)).join(', ') + (a.length === 1 ? ',' : '') + ')'; return a.length === 0 ? '' : a.length === 1 ? (FP.dbl && v.cls.isSub(EXC.KeyError) ? repr(vm, a[0]) : v.cls.isSub(EXC.OSError) && ERRNO[a[0]] ? `[Errno ${a[0]}] ${ERRNO[a[0]]}` : str(vm, a[0])) : '(' + a.map(x => repr(vm, x)).join(', ') + ')'; }
     return `<${v.cls.name} object at 20001${(0x100 + oid(v) * 16).toString(16)}>`;
   }
   if (v.$t) return v.$t.str ? v.$t.str(v) : `<${v.$t.name}>`; return String(v);
 }
+const ERRNO = { 1: 'EPERM', 2: 'ENOENT', 5: 'EIO', 9: 'EBADF', 11: 'EAGAIN', 12: 'ENOMEM', 13: 'EACCES', 17: 'EEXIST', 19: 'ENODEV', 21: 'EISDIR', 22: 'EINVAL', 95: 'EOPNOTSUPP', 98: 'EADDRINUSE', 103: 'ECONNABORTED', 104: 'ECONNRESET', 105: 'ENOBUFS', 107: 'ENOTCONN', 110: 'ETIMEDOUT', 111: 'ECONNREFUSED', 113: 'EHOSTUNREACH', 114: 'EALREADY', 115: 'EINPROGRESS' };
 // форматирование по спецификации (f-строки, format)
 export function fmtSpec(vm, v, spec) {
   if (!spec) return str(vm, v);
@@ -276,12 +279,13 @@ export function fmtSpec(vm, v, spec) {
     } else {
       let x = num(v); if (x < 0 || Object.is(x, -0)) { neg = '-'; x = -x; }
       const p = prec !== undefined ? +prec : 6;
+      if (!FP.dbl) s = type === '%' ? mpFloat(Math.fround(x * 100), 'f', p) + '%' : mpFloat(x, type === 'n' || type === 'r' ? 'g' : type, p); else
       if (!Number.isFinite(x)) s = Number.isNaN(x) ? 'nan' : 'inf';
       else if (type === 'f' || type === 'F' || type === 'n') s = toFixedR(x, p); else if (type === '%') s = toFixedR(x * 100, p) + '%';
       else if (type === 'e' || type === 'E') { s = x.toExponential(p).replace(/e([+-])(\d)$/, 'e$10$2'); if (type === 'E') s = s.toUpperCase(); }
       else if (type === 'r') s = fmtG(x); else { s = fmtG(x, Math.max(1, p)); s = s.replace(/\.0$/, ''); }
     }
-    if (comma) s = s.replace(/^\d+/, d => d.replace(/\B(?=(\d{3})+$)/g, comma));
+    if (comma && (FP.dbl || !'eEfFgGnr%'.includes(type))) s = s.replace(/^\d+/, d => d.replace(/\B(?=(\d{3})+$)/g, comma));
     if (!neg && sign === '+') neg = '+'; else if (!neg && sign === ' ') neg = ' '; align = align || '>';
   }
   const len = [...s].length + neg.length; if (len >= width) return neg + s; const pad = width - len;
@@ -297,7 +301,7 @@ export function percentFmt(vm, f, args) {
     if (t === 'r' || t === 'a') { v = repr(vm, v); t = 's'; } if (t === 's') { v = str(vm, v); return fmtSpec(vm, v, (flags.includes('-') ? '<' : '>') + (w || '') + (p !== undefined ? '.' + p : '') + 's'); }
     if (t === 'c') return typeof v === 'string' ? v : String.fromCharCode(v);
     if ('diu'.includes(t)) { t = 'd'; if (v instanceof PyFloat) v = Math.trunc(v.v); }
-    if (!isNum(v)) throw perr('TypeError', `%${t}: a number is required, not ${typeName(v)}`, v === null ? 'Вместо числа пришло None. Сначала проверь значение.' : '');
+    if (!isNum(v)) throw perr('TypeError', FP.dbl ? `%${t}: a number is required, not ${typeName(v)}` : `can't convert ${typeName(v)} to ${'eEfFgG'.includes(t) ? 'float' : 'int'}`, v === null ? 'Вместо числа пришло None. Сначала проверь значение.' : '');
     return fmtSpec(vm, v, (flags.includes('-') ? '<' : '') + (flags.includes('+') ? '+' : flags.includes(' ') ? ' ' : '') + (flags.includes('#') ? '#' : '') + (flags.includes('0') && !flags.includes('-') ? '0' : '') + (w || '') + (p !== undefined && t !== 'd' ? '.' + p : '') + t);
   });
   if (!(args instanceof PyDict) && i < a.length) throw perr('TypeError', 'format string didn\'t convert all arguments', 'Значений больше, чем знаков % в строке.');
@@ -317,8 +321,9 @@ export function strFormat(vm, f, args, kw) {
 }
 // индексы
 export function seqIndex(i, n, kind) { const k = int(i, 'индекс'); const j = k < 0 ? k + n : k; if (j < 0 || j >= n) throw perr('IndexError', `${kind} index out of range`, n ? `В ${kind === 'str' ? 'строке' : 'списке'} ${n} эл., допустимые индексы от 0 до ${n - 1}, а запрошен ${k}.` : 'Список пустой.'); return j; }
-export function sliceIdx(s, n) {
+export function sliceIdx(s, n, any) {
   const c = s.c === null ? 1 : int(s.c); if (c === 0) throw perr('ValueError', 'slice step cannot be zero');
+  if (c !== 1 && !any && !FP.dbl) throw perr('NotImplementedError', 'only slices with step=1 (aka None) are supported', 'MicroPython умеет срезы с шагом только у списков. Преврати в список: list(s)[::-1]; строку потом собери через "".join(...).');
   const cl = (v, d) => { if (v === null) return d; v = int(v); if (v < 0) v += n; return c > 0 ? Math.min(Math.max(v, 0), n) : Math.min(Math.max(v, -1), n - 1); };
   const a = cl(s.a, c > 0 ? 0 : n - 1), b = cl(s.b, c > 0 ? n : -1), r = []; if (c > 0) for (let i = a; i < b; i += c) r.push(i); else for (let i = a; i > b; i += c) r.push(i); return { r, a, b, c };
 }
